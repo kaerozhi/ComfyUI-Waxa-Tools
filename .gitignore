@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.log
+
+.venv/
+venv/
+.env
+
+# Local Civitai credentials never belong in the repo.
+civitai.json
+
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

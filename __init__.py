@@ -1,0 +1,32 @@
+"""ComfyUI Waxa Tools.
+
+A pack of purpose-built nodes that are too small to justify a pack each. Adding a
+node means adding one module under ``nodes/`` -- see ``nodes/__init__.py``.
+"""
+
+from __future__ import annotations
+
+from .nodes import collect
+
+NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS = collect()
+
+WEB_DIRECTORY = "./web"
+
+#: Read by ComfyUI Manager and the node list header.
+__version__ = "0.2.5"
+
+__all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
+
+if not NODE_CLASS_MAPPINGS:
+    print("[waxa-tools] no nodes were registered -- check nodes/__init__.py MODULES")
+else:
+    print(f"[waxa-tools] registered {len(NODE_CLASS_MAPPINGS)} node(s): "
+          + ", ".join(sorted(NODE_CLASS_MAPPINGS)))
+
+# Registering the Civitai routes is independent of the node list: this pack is
+# also a UI extension, and a broken publish module must not hide Model Name
+# Extractor.
+try:
+    from . import civitai_publish  # noqa: F401  (import registers the HTTP routes)
+except Exception as error:  # noqa: BLE001 - pack-level guard
+    print(f"[waxa-tools] Civitai publish routes unavailable: {error}")

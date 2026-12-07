@@ -1,0 +1,34 @@
+{
+  "WaxaModelNameExtractor": {
+    "display_name": "Model Name Extractor",
+    "description": "Build a save prefix from the loaded model: '<folder>/<date>/<name>', for example 'Krea2/2026-10-17/pornmasterv31'. Leading words that repeat the folder name are dropped, so 'MinimaxH3/minimax_h3_fl2va_pruned_int8_convrot' gives 'fl2va_pruned', and a file that is nothing but its family name gives 'base'. Wire the output straight into SaveImage's filename_prefix: it turns the slashes into subfolders and appends the counter itself.",
+    "inputs": {
+      "model_path": {
+        "name": "Model Path",
+        "tooltip": "The model path as the UNet loader reports it, for example 'Krea2\\pornmasterv31_Krea2_Turbo.safetensors'. Wire the 'filename' output of 'UNet loader with Name (Image Saver)', or the value read by 'WidgetToString'."
+      },
+      "shorten": {
+        "name": "Shorten",
+        "tooltip": "'yes' keeps only the first word after the family prefix is dropped, so 'pornmasterv31_krea2_turbo' becomes 'pornmasterv31'. 'no' keeps every surviving word, which is what you want when several models in one folder share a first word.",
+        "options": {
+          "yes": "yes",
+          "no": "no"
+        }
+      },
+      "fallback_name": {
+        "name": "Fallback Name",
+        "tooltip": "Used when no variant word is left, as for a model that is only its family name plus a quantization tag."
+      },
+      "date": {
+        "name": "Date",
+        "tooltip": "The middle folder of the prefix. Empty means the day the graph runs, as 2026-10-17. Type any strftime pattern to change it: '%Y-%m' gives 2026-10, '%Y-%m-%d_%H%M' adds the time. A fixed string puts every run in that one folder."
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "Filename Prefix",
+        "tooltip": "The save prefix, ready for SaveImage or Image Saver, for example 'Krea2/2026-10-17/pornmasterv31'. SaveImage turns the slashes into subfolders and appends '_00001_' itself."
+      }
+    }
+  }
+}

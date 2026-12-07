@@ -1,0 +1,17 @@
+[project]
+name = "comfyui-waxa-tools"
+version = "0.2.5"
+description = "ComfyUI utilities: model-name save prefixes and one-click Civitai publishing from the asset sidebar."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/kaerozhi/ComfyUI-Waxa-Tools"
+Issues = "https://github.com/kaerozhi/ComfyUI-Waxa-Tools/issues"
+
+[tool.comfy]
+PublisherId = "kaerozhi"
+DisplayName = "Waxa Tools"
+Icon = ""
