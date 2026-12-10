@@ -2,7 +2,7 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.2.5";
+const PLUGIN_VERSION = "0.3.0";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -135,6 +135,7 @@ const STRINGS = {
         organizeRootOnly: "只整理输出根目录（自动保护所有子文件夹）",
         organizeTemplate: "整理模板",
         organizeProtected: "保护目录（一行一个，相对输出目录或绝对路径）",
+        organizeProtectedPlaceholder: "例如：旧版本、草稿（一行一个）",
         organizeAge: "只整理早于（分钟）",
         organizeSave: "保存",
         organizePreview: "预览",
@@ -276,6 +277,7 @@ const STRINGS = {
         organizeRootOnly: "Only organise the output root (protects every subfolder)",
         organizeTemplate: "Template",
         organizeProtected: "Protected folders (one per line, relative or absolute)",
+        organizeProtectedPlaceholder: "e.g. old-versions, drafts (one per line)",
         organizeAge: "Only files older than (minutes)",
         organizeSave: "Save",
         organizePreview: "Preview",
@@ -650,7 +652,22 @@ async function changeRating(assetId, nextRating) {
         state.cache.set(assetId, asset);
 
         updateCardWidgets(assetId, nextRating);
-        if (state.results) await state.results.reload();
+        if (state.results) {
+            // Keep the tile data in sync without rebuilding the whole grid.
+            const tile = state.results.items?.find(
+                (entry) => entry.id === assetId,
+            );
+            if (tile) {
+                tile.rating = nextRating;
+                tile.tags = asset.tags;
+            }
+            // Rating-dependent ordering/filtering can move the card or remove
+            // it from the page; refetch page 1 only in that case.
+            const ratingDependent =
+                state.results.sort?.startsWith("rating:") ||
+                (state.results.rating && state.results.rating !== "all");
+            if (ratingDependent) await state.results.fetchPage(1);
+        }
         toast(
             "success",
             nextRating > 0 ? T.ratingSaved : T.ratingCleared,
@@ -1137,7 +1154,9 @@ async function paintLightboxInfo(box, asset, token, isCurrent) {
         Boolean(meta?.prompt) ||
         Boolean(meta?.resources?.length) ||
         Number(meta?.params?.steps) > 0 ||
-        Boolean(meta?.workflow);
+        Boolean(meta?.workflow) ||
+        Boolean(meta?.params?.duration) ||
+        Boolean(meta?.params?.fps);
 
     box.replaceChildren();
     const titlebar = element("div", "waxa-assets-gen-titlebar");
@@ -1271,7 +1290,7 @@ function openLightbox(current, index) {
         original.hidden = !url;
         prev.disabled = position <= 0;
         next.disabled = position >= current.items.length - 1;
-        if (asset.kind === "image") {
+        if (asset.kind === "image" || asset.kind === "video") {
             void paintLightboxInfo(info, asset, token, isCurrent);
         } else {
             info.replaceChildren();
@@ -1392,7 +1411,11 @@ function openCardMenu(event, current, index, tile) {
         !directUrl,
     );
     separator();
-    add(T.menuCopyPrompt, () => void copyPrompt(asset), asset.kind !== "image");
+    add(
+        T.menuCopyPrompt,
+        () => void copyPrompt(asset),
+        !["image", "video"].includes(asset.kind),
+    );
     if (asset.kind === "image") {
         add(
             T.menuLoadWorkflow,
@@ -1607,7 +1630,18 @@ async function openResults(options = {}) {
         (value) => {
             current.source = value;
             current.folder = "";
-            if (typeof paintFolderPath === "function") paintFolderPath();
+            // The folder tree is rooted at one of output/input/temp. Switching
+            // scope to another root must reload it instead of leaving the old
+            // tree visible. "all" has no folder filter, so the tree is left as-is.
+            if (["output", "input", "temp"].includes(value)) {
+                fs.root = value;
+                folderRootSelect.value = value;
+                fs.path = "";
+                fs.cache.clear();
+                fs.expanded.clear();
+                if (!folderPanel.hidden) void paintFolders();
+            }
+            paintFolderPath();
             void current.fetchPage(1);
         },
         T.labelSource,
@@ -2242,7 +2276,7 @@ async function openOrganizeDialog() {
     const protectedBox = element("textarea", "waxa-assets-textarea");
     protectedBox.rows = 3;
     protectedBox.value = (config.protected || []).join("\n");
-    protectedBox.placeholder = "旧版本/草稿";
+    protectedBox.placeholder = T.organizeProtectedPlaceholder;
 
     const field = (label, control) => {
         const wrap = element("label", "waxa-assets-field");

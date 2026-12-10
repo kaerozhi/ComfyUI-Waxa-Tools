@@ -456,20 +456,19 @@ def _reseed_output() -> bool:
     if now - _LAST_SEED < SEED_MIN_INTERVAL_SECONDS:
         return False
     try:
-        from app.assets.seeder import ScanInProgressError, asset_seeder
+        from app.assets.seeder import asset_seeder
     except Exception:  # noqa: BLE001 - older ComfyUI without the asset system
         return False
     try:
-        asset_seeder.start(roots=("output",))
-        _LAST_SEED = now
-        return True
-    except ScanInProgressError:
-        # A scan is already on its way and will see the new paths.
-        _LAST_SEED = now
-        return False
+        # start() returns False when a scan is already running (it does not
+        # raise ScanInProgressError); that running scan will pick up the moved
+        # paths, so the throttle timestamp is updated either way.
+        started = asset_seeder.start(roots=("output",))
     except Exception as error:  # noqa: BLE001 - never break the organise pass
         print(f"[waxa-tools] asset reseed skipped: {error}")
         return False
+    _LAST_SEED = now
+    return bool(started)
 
 
 # --------------------------------------------------------------------------- routes

@@ -559,9 +559,10 @@ def _extract_comfy(graph: dict[str, Any], result: dict[str, Any]) -> None:
         if denoise is not None:
             params["denoise"] = denoise
 
-    if not result["params"].get("seed"):
+    if result["params"].get("seed") is None:
         # SamplerCustomAdvanced wires its seed through a RandomNoise node, so
-        # the KSampler branch above never sees it.
+        # the KSampler branch above never sees it. A real seed of 0 must not
+        # fall through to the RandomNoise lookup and get overwritten.
         for node in nodes:
             value = _resolve(graph, (node.get("inputs") or {}).get("noise_seed"))
             if isinstance(value, int):
