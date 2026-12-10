@@ -1,0 +1,1090 @@
+"""Read-only asset queries for the Waxa asset browser.
+
+ComfyUI's own ``/api/assets`` cannot sort by rating (it is only a tag) and has
+no metadata predicate (``metadata_filter`` is rejected). Rather than bend that
+route, this module reads the same SQLite database directly and answers the
+questions the native API cannot:
+
+* sort by file time (real generation time), name, size, rating, index time;
+* filter by rating, tags, name, source root, metadata presence;
+* filter by "has workflow / has prompt" using a sidecar index built once from
+  the PNG text chunks (the assets DB does not store them).
+
+The main connection is opened ``mode=ro`` and every query runs in a worker
+thread, so a slow scan of ~100k rows never blocks the aiohttp loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import sqlite3
+import threading
+import time
+from typing import Any
+
+from aiohttp import web
+
+_ROUTES_REGISTERED = False
+
+#: Sidecar database, next to ComfyUI's own DB in the user directory.
+INDEX_FILENAME = "waxa_asset_flags.db"
+
+_INDEX_LOCK = threading.Lock()
+_INDEX_STATE: dict[str, Any] = {
+    "state": "idle",  # idle | running | done | error
+    "scanned": 0,
+    "total": 0,
+    "has_workflow": 0,
+    "has_prompt": 0,
+    "error": None,
+    "started_at": None,
+    "finished_at": None,
+}
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def _assets_db_path() -> str:
+    from app.database.db import get_db_path
+
+    return get_db_path()
+
+
+def _user_directory() -> str:
+    import folder_paths
+
+    return folder_paths.get_user_directory()
+
+
+def _index_path() -> str:
+    return os.path.join(_user_directory(), INDEX_FILENAME)
+
+
+def _index_ready() -> bool:
+    path = _index_path()
+    if not os.path.exists(path):
+        return False
+    try:
+        con = sqlite3.connect(path, timeout=5)
+        try:
+            row = con.execute(
+                "select count(*) from sqlite_master where type='table' and name='flags'"
+            ).fetchone()
+            return bool(row and row[0])
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return False
+
+
+def _root_prefixes() -> dict[str, str]:
+    """Absolute prefixes for the three media roots, each with a trailing separator."""
+    import folder_paths
+
+    def norm(value: str | None) -> str:
+        if not value:
+            return ""
+        value = os.path.abspath(value)
+        return value if value.endswith(os.sep) else value + os.sep
+
+    return {
+        "output": norm(folder_paths.get_output_directory()),
+        "input": norm(folder_paths.get_input_directory()),
+        "temp": norm(folder_paths.get_temp_directory()),
+    }
+
+
+def _upper_bound(prefix: str) -> str:
+    """Smallest string greater than every string starting with ``prefix``."""
+    return prefix[:-1] + chr(ord(prefix[-1]) + 1)
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _csv(value: str | None) -> list[str]:
+    if not value:
+        return []
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+def _relative_folder(value: str | None) -> str:
+    """Normalise a folder path to ``a/b/c`` with no leading slash or ``..``."""
+    text = (value or "").replace("\\", "/").strip()
+    parts = [part for part in text.split("/") if part and part not in {".", ".."}]
+    return "/".join(parts)
+
+
+# --------------------------------------------------------------------------- query
+
+
+SORTS = {
+    "generated": "(ac.mtime_ns is null), ac.mtime_ns",
+    "created": "a.created_at",
+    "name": "a.name collate nocase",
+    "size": "(ac.size_bytes is null), ac.size_bytes",
+    "rating": "(json_extract(a.user_metadata, '$.waxa_rating') is null), "
+    "json_extract(a.user_metadata, '$.waxa_rating')",
+}
+
+EXTENSION_GROUPS = {
+    "image": (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif"),
+    "video": (".mp4", ".webm", ".mov", ".mkv"),
+    "audio": (".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"),
+}
+MEDIA_EXTENSIONS = tuple(
+    extension
+    for group in EXTENSION_GROUPS.values()
+    for extension in group
+)
+
+
+def _day_bounds_ns(value: str | None, *, end: bool) -> int | None:
+    """Convert a YYYY-MM-DD local date into an epoch-nanosecond bound."""
+    if not value:
+        return None
+    try:
+        from datetime import date, datetime, time
+
+        parsed = date.fromisoformat(value.strip())
+    except (TypeError, ValueError):
+        return None
+    moment = time(23, 59, 59, 999999) if end else time(0, 0, 0)
+    return int(datetime.combine(parsed, moment).timestamp() * 1_000_000_000)
+
+
+def _build_where(query: dict[str, str]) -> tuple[list[str], list[Any]]:
+    where: list[str] = ["ac.is_missing = 0"]
+    params: list[Any] = []
+
+    source = (query.get("source") or "media").lower()
+    media_type = (query.get("media_type") or "all").lower()
+    if media_type not in EXTENSION_GROUPS:
+        media_type = "all"
+
+    # "all" source without a media type means everything, models included.
+    skip_media_filter = source == "all" and media_type == "all"
+    if not skip_media_filter:
+        extensions = (
+            EXTENSION_GROUPS[media_type]
+            if media_type in EXTENSION_GROUPS
+            else MEDIA_EXTENSIONS
+        )
+        clauses = " or ".join(["ac.path like ?" for _ in extensions])
+        where.append(f"({clauses})")
+        params.extend(f"%{ext}" for ext in extensions)
+
+    prefixes = _root_prefixes()
+    if source in prefixes:
+        chosen = [prefixes[source]]
+    elif source == "all":
+        chosen = []
+    else:  # media: everything except model files
+        chosen = [prefixes[name] for name in ("output", "input", "temp")]
+    if chosen:
+        clauses = []
+        for prefix in chosen:
+            if not prefix:
+                continue
+            clauses.append("(ac.path >= ? and ac.path < ?)")
+            params.extend([prefix, _upper_bound(prefix)])
+        if clauses:
+            where.append("(" + " or ".join(clauses) + ")")
+
+    rating = (query.get("rating") or "all").lower()
+    rating_expr = "json_extract(a.user_metadata, '$.waxa_rating')"
+    if rating == "none":
+        where.append(f"{rating_expr} is null")
+    elif rating in {"1", "2", "3", "4", "5"}:
+        where.append(f"{rating_expr} = ?")
+        params.append(int(rating))
+
+    for tag in _csv(query.get("tags")):
+        if tag.startswith("waxa:rating:"):
+            continue
+        where.append(
+            "exists (select 1 from asset_tags xt where xt.asset_id = a.id and xt.tag_name = ?)"
+        )
+        params.append(tag)
+
+    text = (query.get("q") or "").strip()
+    if text:
+        pattern = f"%{_escape_like(text)}%"
+        if (query.get("search_field") or "name").lower() == "tag":
+            where.append(
+                "exists (select 1 from asset_tags st "
+                "where st.asset_id = a.id and st.tag_name like ? escape '\\')"
+            )
+            params.append(pattern)
+        else:
+            where.append("a.name like ? escape '\\'")
+            params.append(pattern)
+
+    after = _day_bounds_ns(query.get("after"), end=False)
+    if after is not None:
+        where.append("ac.mtime_ns >= ?")
+        params.append(after)
+    before = _day_bounds_ns(query.get("before"), end=True)
+    if before is not None:
+        where.append("ac.mtime_ns <= ?")
+        params.append(before)
+
+    if query.get("has_meta") in {"1", "true"}:
+        where.append("a.system_metadata is not null")
+
+    folder = _relative_folder(query.get("folder"))
+    if folder and source in prefixes:
+        base = prefixes[source]
+        target = os.path.normpath(os.path.join(base, *folder.split("/")))
+        try:
+            inside = os.path.commonpath([base, target]) == os.path.normpath(base)
+        except ValueError:
+            inside = False
+        if inside:
+            prefix = target + os.sep
+            where.append("ac.path >= ? and ac.path < ?")
+            params.extend([prefix, _upper_bound(prefix)])
+            if (query.get("folder_recursive") or "1").lower() not in {"1", "true"}:
+                # Only this folder: after the prefix there must be no separator.
+                after_prefix = len(prefix) + 1
+                where.append(
+                    "(instr(substr(ac.path, ?), char(92)) = 0 "
+                    "and instr(substr(ac.path, ?), '/') = 0)"
+                )
+                params.extend([after_prefix, after_prefix])
+
+    return where, params
+
+
+def _query_sync(query: dict[str, str]) -> dict[str, Any]:
+    db_path = _assets_db_path()
+    if not os.path.exists(db_path):
+        raise RuntimeError("asset database not found")
+
+    index_path = _index_path()
+    has_index = _index_ready()
+    want_workflow = query.get("has_workflow") in {"1", "true"}
+    want_prompt = query.get("has_prompt") in {"1", "true"}
+    if (want_workflow or want_prompt) and not has_index:
+        return {"error": "index_missing", "index": dict(_INDEX_STATE)}
+
+    where, params = _build_where(query)
+    if want_workflow:
+        where.append("f.has_workflow = 1")
+    if want_prompt:
+        where.append("f.has_prompt = 1")
+
+    sort = (query.get("sort") or "generated").lower()
+    if sort not in SORTS:
+        sort = "generated"
+    order = "asc" if (query.get("order") or "desc").lower() == "asc" else "desc"
+
+    try:
+        limit = int(query.get("limit") or 60)
+    except ValueError:
+        limit = 60
+    limit = max(1, min(200, limit))
+    try:
+        offset = int(query.get("offset") or 0)
+    except ValueError:
+        offset = 0
+    offset = max(0, offset)
+
+    con = sqlite3.connect(
+        f"file:{db_path}?mode=ro", uri=True, timeout=15, check_same_thread=False
+    )
+    con.row_factory = sqlite3.Row
+    try:
+        if has_index:
+            con.execute("attach database ? as waxa", (index_path,))
+        join = (
+            "left join waxa.flags f on f.content_id = a.content_id"
+            if has_index
+            else ""
+        )
+        sql = f"""
+            select a.id, a.name, a.mime_type, a.created_at, a.user_metadata,
+                   a.system_metadata is not null as has_meta,
+                   ac.path, ac.size_bytes, ac.mtime_ns,
+                   {"f.has_workflow, f.has_prompt," if has_index else ""}
+                   (select group_concat(t.tag_name, ',')
+                      from asset_tags t where t.asset_id = a.id) as tag_list
+              from assets a
+              join asset_contents ac on ac.id = a.content_id
+              {join}
+             where {" and ".join(where)}
+             order by {SORTS[sort]} {order}, a.id asc
+             limit ? offset ?
+        """
+        rows = con.execute(sql, [*params, limit, offset]).fetchall()
+        total = None
+        if offset == 0:
+            # Exact total only for the first page; "load more" reuses it.
+            total = con.execute(
+                f"select count(*) from assets a "
+                f"join asset_contents ac on ac.id = a.content_id {join} "
+                f"where {' and '.join(where)}",
+                params,
+            ).fetchone()[0]
+    finally:
+        con.close()
+
+    items = [_row_to_item(row, has_index) for row in rows]
+    return {
+        "assets": items,
+        "has_more": len(items) == limit,
+        "has_index": has_index,
+        "total": total,
+    }
+
+
+def _row_to_item(row: sqlite3.Row, has_index: bool) -> dict[str, Any]:
+    keys = row.keys()
+    metadata = {}
+    try:
+        metadata = json.loads(row["user_metadata"] or "{}") or {}
+    except (TypeError, ValueError):
+        metadata = {}
+    rating = metadata.get("waxa_rating")
+    try:
+        rating = int(rating) if rating is not None else 0
+    except (TypeError, ValueError):
+        rating = 0
+
+    tags = [tag for tag in (row["tag_list"] or "").split(",") if tag]
+    path = row["path"] or ""
+    mime = row["mime_type"] or ""
+    preview = _preview_url(row["id"], path, mime)
+    source, relative = _split_root(path)
+    subfolder, _, filename = relative.rpartition("/")
+    item = {
+        "id": row["id"],
+        "name": row["name"],
+        "kind": _media_kind(path, mime),
+        "source": source,
+        "filename": filename or (row["name"] or ""),
+        "subfolder": subfolder,
+        "mime_type": mime or None,
+        "path": path,
+        "size": row["size_bytes"],
+        "mtime": row["mtime_ns"],
+        "created_at": row["created_at"],
+        "rating": rating,
+        "tags": tags,
+        "preview_url": preview,
+        "has_metadata": bool(row["has_meta"]),
+    }
+    if has_index and "has_workflow" in keys:
+        item["has_workflow"] = bool(row["has_workflow"])
+        item["has_prompt"] = bool(row["has_prompt"])
+    return item
+
+
+def _split_root(path: str) -> tuple[str, str]:
+    """Split an absolute path into (root name, relative path with '/' separators)."""
+    # ComfyUI stores Windows paths with backslashes, but a manually imported
+    # asset (or a future frontend) may use forward slashes; compare normalized
+    # forms so both shapes resolve to the same root.
+    normalized = os.path.normpath(path or "")
+    lowered = normalized.lower()
+    for name, prefix in _root_prefixes().items():
+        if not prefix:
+            continue
+        base = os.path.normpath(prefix)
+        if lowered == base.lower() or lowered.startswith(base.lower() + os.sep):
+            relative = normalized[len(base):].lstrip("\\/")
+            return name, relative.replace("\\", "/")
+    return "", ""
+
+
+def _media_kind(path: str, mime: str) -> str:
+    lowered = (mime or "").lower()
+    for kind in ("image", "video", "audio"):
+        if lowered.startswith(kind + "/"):
+            return kind
+    low_path = (path or "").lower()
+    for kind, extensions in EXTENSION_GROUPS.items():
+        if low_path.endswith(extensions):
+            return kind
+    return "other"
+
+
+def _preview_url(asset_id: str, path: str, mime: str) -> str | None:
+    try:
+        from app.assets.services.preview_rules import view_url
+
+        url = view_url(path)
+        if url:
+            return url
+    except Exception:  # noqa: BLE001 - preview is optional
+        pass
+    if mime.startswith(("image/", "video/", "audio/")) or path.lower().endswith(
+        EXTENSION_GROUPS["image"] + EXTENSION_GROUPS["video"] + EXTENSION_GROUPS["audio"]
+    ):
+        return f"/api/assets/{asset_id}/content?disposition=inline"
+    return None
+
+
+# ----------------------------------------------------------------------- metadata
+
+
+_LORA_CLASSES = {"LoraLoader", "LoraLoaderModelOnly"}
+_CKPT_CLASSES = {"CheckpointLoaderSimple", "CheckpointLoader"}
+_UNET_CLASSES = {"UNETLoader"}
+_TEXT_CLASSES = {
+    "CLIPTextEncode",
+    "CLIPTextEncodeSDXL",
+    "CLIPTextEncodeFlux",
+    "TextEncodeQwenImage",
+    "PrimitiveStringMultiline",
+    "PrimitiveString",
+}
+
+
+def _link_node(graph: dict[str, Any], value: Any) -> dict[str, Any] | None:
+    """Resolve a ``["node_id", slot]`` link to the node it points at."""
+    if not isinstance(value, (list, tuple)) or not value:
+        return None
+    node = graph.get(str(value[0]))
+    return node if isinstance(node, dict) else None
+
+
+def _resolve(graph: dict[str, Any], value: Any, depth: int = 0) -> Any:
+    """Follow a link until a literal value appears (seed/value/text nodes)."""
+    if depth > 8 or not isinstance(value, (list, tuple)) or not value:
+        return value
+    node = graph.get(str(value[0]))
+    if not isinstance(node, dict):
+        return value
+    inputs = node.get("inputs") or {}
+    for key in ("value", "string", "text", "int", "float", "seed", "number", "prompt"):
+        if key in inputs:
+            found = _resolve(graph, inputs[key], depth + 1)
+            if not isinstance(found, (list, tuple)):
+                return found
+    widgets = node.get("widgets_values")
+    if isinstance(widgets, (list, tuple)) and widgets:
+        if not isinstance(widgets[0], (list, tuple, dict)):
+            return widgets[0]
+    return value
+
+
+def _node_text(graph: dict[str, Any], node: dict[str, Any] | None) -> str | None:
+    if not node:
+        return None
+    inputs = node.get("inputs") or {}
+    for key in ("text", "text_g", "text_l", "prompt", "positive", "value"):
+        value = _resolve(graph, inputs.get(key))
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _as_float(value: Any) -> float | None:
+    try:
+        return round(float(value), 3)
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_comfy(graph: dict[str, Any], result: dict[str, Any]) -> None:
+    """Pull prompt, sampler settings and model/loras out of an API-format graph."""
+    nodes = [node for node in graph.values() if isinstance(node, dict)]
+    result["node_count"] = len(nodes)
+
+    resources: list[dict[str, Any]] = []
+    for node in nodes:
+        cls = str(node.get("class_type") or "")
+        low = cls.lower()
+        inputs = node.get("inputs") or {}
+        name = inputs.get("ckpt_name") or inputs.get("unet_name")
+        if isinstance(name, str) and (
+            "checkpoint" in low or ("unet" in low and "loader" in low)
+        ):
+            resources.append({"type": "checkpoint", "name": name})
+        elif isinstance(inputs.get("lora_name"), str):
+            entry = {"type": "lora", "name": inputs["lora_name"]}
+            weight = _as_float(
+                _resolve(graph, inputs.get("strength_model", inputs.get("strength")))
+            )
+            if weight is not None:
+                entry["weight"] = weight
+            resources.append(entry)
+        elif isinstance(inputs.get("loras"), list):
+            # LoRA Manager stacks everything in one node and marks the enabled
+            # rows with `active`; disabled rows were not used for this image.
+            for item in inputs["loras"]:
+                if not isinstance(item, dict) or not item.get("active"):
+                    continue
+                lora_name = item.get("name")
+                if not isinstance(lora_name, str):
+                    continue
+                entry = {"type": "lora", "name": lora_name}
+                weight = _as_float(item.get("strength"))
+                if weight is not None:
+                    entry["weight"] = weight
+                resources.append(entry)
+    result["resources"] = resources
+
+    # Prefer the sampler wiring: it tells positive from negative, and avoids
+    # mistaking a refiner or an upscale prompt for the main one.
+    sampler = next(
+        (n for n in nodes if str(n.get("class_type", "")).startswith("KSampler")),
+        None,
+    )
+    if sampler:
+        inputs = sampler.get("inputs") or {}
+        positive = _node_text(graph, _link_node(graph, inputs.get("positive")))
+        negative = _node_text(graph, _link_node(graph, inputs.get("negative")))
+        if positive:
+            result["prompt"] = positive
+        if negative:
+            result["negative_prompt"] = negative
+
+        params = result["params"]
+        for key in ("steps", "cfg", "seed", "noise_seed"):
+            value = _resolve(graph, inputs.get(key))
+            if isinstance(value, (int, float)):
+                params["seed" if key == "noise_seed" else key] = value
+        for key in ("sampler_name", "scheduler"):
+            value = _resolve(graph, inputs.get(key))
+            if isinstance(value, str):
+                params[key] = value
+        denoise = _as_float(_resolve(graph, inputs.get("denoise")))
+        if denoise is not None:
+            params["denoise"] = denoise
+
+    if not result["params"].get("seed"):
+        # SamplerCustomAdvanced wires its seed through a RandomNoise node, so
+        # the KSampler branch above never sees it.
+        for node in nodes:
+            value = _resolve(graph, (node.get("inputs") or {}).get("noise_seed"))
+            if isinstance(value, int):
+                result["params"]["seed"] = value
+                break
+
+    if not result.get("prompt"):
+        texts = [
+            text
+            for node in nodes
+            if node.get("class_type") in _TEXT_CLASSES
+            for text in [_node_text(graph, node)]
+            if text
+        ]
+        if texts:
+            result["prompt"] = max(texts, key=len)
+
+    for node in nodes:
+        cls = node.get("class_type")
+        inputs = node.get("inputs") or {}
+        if cls in {
+            "EmptyLatentImage",
+            "EmptySD3LatentImage",
+            "EmptyHunyuanLatentVideo",
+        }:
+            width = _resolve(graph, inputs.get("width"))
+            height = _resolve(graph, inputs.get("height"))
+            if isinstance(width, int) and isinstance(height, int):
+                result["params"]["width"] = width
+                result["params"]["height"] = height
+        elif cls == "CLIPSetLastLayer":
+            layer = _resolve(graph, inputs.get("stop_at_clip_layer"))
+            if isinstance(layer, int):
+                result["params"]["clip_skip"] = max(1, abs(layer) - 1)
+
+
+def _extract_a1111(text: str, result: dict[str, Any]) -> None:
+    """Fallback for ``parameters`` text written by A1111-style samplers."""
+    # Some save nodes append a Civitai resource list; it is not part of the prompt.
+    body = text.split("Civitai resources:")[0].rstrip(" ,\n")
+    tail = ""
+    marker = "\nNegative prompt:"
+    if marker in body:
+        body, rest = body.split(marker, 1)
+        negative, sep, rest_tail = rest.partition("\nSteps:")
+        result["negative_prompt"] = negative.strip() or None
+        tail = ("Steps:" + rest_tail) if sep else ""
+    elif "\nSteps:" in body:
+        body, tail = body.split("\nSteps:", 1)
+        tail = "Steps:" + tail
+    result["prompt"] = body.strip() or None
+
+    params = result["params"]
+    for raw_key, raw_value in re.findall(r"([A-Za-z ]+):\s*([^,\n]+)", tail):
+        key = raw_key.strip().lower()
+        value = raw_value.strip()
+        try:
+            if key == "steps" and value.isdigit():
+                params["steps"] = int(value)
+            elif key == "cfg scale":
+                params["cfg"] = float(value)
+            elif key == "seed" and value.isdigit():
+                params["seed"] = int(value)
+            elif key == "sampler":
+                params["sampler_name"] = value
+            elif key == "size" and "x" in value:
+                width, _, height = value.partition("x")
+                params["width"] = int(width)
+                params["height"] = int(height)
+        except ValueError:
+            continue
+
+
+_VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".mkv", ".m4v", ".avi"}
+
+
+def _video_container_meta(path: str) -> dict[str, Any] | None:
+    """Read container tags and stream size without decoding frames.
+
+    ComfyUI's SaveVideo writes the API prompt (and, when enabled, the UI
+    workflow) into the MP4/WebM container, so PyAV gets both for free.
+    """
+    try:
+        import av
+    except ImportError:
+        return None
+    try:
+        with av.open(path) as container:
+            tags = {
+                str(key).lower(): value
+                for key, value in dict(container.metadata or {}).items()
+                if isinstance(value, str)
+            }
+            width = height = duration = fps = None
+            stream = next(
+                (item for item in container.streams if item.type == "video"), None
+            )
+            if stream is not None:
+                width = stream.codec_context.width
+                height = stream.codec_context.height
+                if stream.average_rate:
+                    fps = _as_float(float(stream.average_rate))
+                if stream.duration is not None and stream.time_base is not None:
+                    duration = _as_float(float(stream.duration * stream.time_base))
+            if duration is None and container.duration is not None:
+                duration = _as_float(float(container.duration / av.time_base))
+    except Exception:  # noqa: BLE001 - a broken container is just "no metadata"
+        return None
+    return {
+        "tags": tags,
+        "width": width,
+        "height": height,
+        "duration": duration,
+        "fps": fps,
+    }
+
+
+def read_generation_meta(path: str) -> dict[str, Any]:
+    """Prompt / workflow / resources for an image or video output file.
+
+    Shared by ``/waxa/assets/meta`` (lightbox panel) and the output organiser
+    (``<finetuned model name>`` and friends need the same graph).
+    """
+    meta: dict[str, Any] = {
+        "prompt": None,
+        "negative_prompt": None,
+        "resources": [],
+        "params": {},
+        "title": "",
+        "workflow": None,
+        "raw_parameters": None,
+        "node_count": 0,
+    }
+    extension = os.path.splitext(path)[1].lower()
+    tags: dict[str, Any] = {}
+    if extension in _VIDEO_EXTENSIONS:
+        detail = _video_container_meta(path)
+        if detail is None:
+            return meta
+        tags = detail["tags"]
+        for key in ("width", "height", "duration", "fps"):
+            value = detail.get(key)
+            if value:
+                meta["params"][key] = value
+    else:
+        try:
+            from PIL import Image
+
+            with Image.open(path) as image:
+                tags = {
+                    str(key): value
+                    for key, value in dict(image.info).items()
+                    if isinstance(value, str)
+                }
+                meta["params"]["width"] = image.width
+                meta["params"]["height"] = image.height
+        except Exception:  # noqa: BLE001 - unreadable file still lists
+            return meta
+
+    for key in ("title", "Title", "name"):
+        value = tags.get(key)
+        if isinstance(value, str) and value.strip():
+            meta["title"] = value.strip()
+            break
+
+    workflow = tags.get("workflow")
+    if isinstance(workflow, str) and workflow.strip():
+        meta["workflow"] = workflow
+    raw = tags.get("parameters")
+    if isinstance(raw, str) and raw.strip():
+        meta["raw_parameters"] = raw
+        _extract_a1111(raw, meta)
+
+    prompt_json = tags.get("prompt")
+    if isinstance(prompt_json, str) and prompt_json.strip():
+        try:
+            graph = json.loads(prompt_json)
+        except ValueError:
+            graph = None
+        if isinstance(graph, dict):
+            try:
+                _extract_comfy(graph, meta)
+            except Exception:  # noqa: BLE001 - malformed graph must not 500
+                pass
+    return meta
+
+
+def _meta_sync(asset_id: str) -> dict[str, Any] | None:
+    if not asset_id:
+        return None
+    db_path = _assets_db_path()
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15)
+    con.row_factory = sqlite3.Row
+    try:
+        row = con.execute(
+            "select a.name, a.mime_type, ac.path "
+            "from assets a join asset_contents ac on ac.id = a.content_id "
+            "where a.id = ?",
+            (asset_id,),
+        ).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return None
+
+    path = row["path"] or ""
+    result: dict[str, Any] = {
+        "id": asset_id,
+        "name": row["name"],
+        "kind": "video"
+        if str(row["mime_type"] or "").startswith("video/")
+        else "image",
+        **read_generation_meta(path),
+    }
+    if not path or not os.path.exists(path):
+        return result
+    return result
+
+
+# ----------------------------------------------------------------------- folders
+
+
+def _folders_sync(root_name: str, rel_path: str) -> dict[str, Any]:
+    """Immediate subfolders (with media counts) under one asset root."""
+    prefixes = _root_prefixes()
+    name = (root_name or "output").strip().lower()
+    if name not in {"output", "input", "temp"}:
+        return {"error": "unknown_root", "root": name, "path": "", "folders": []}
+    base = os.path.abspath(prefixes[name])
+    rel = _relative_folder(rel_path)
+    target = os.path.abspath(os.path.join(base, *rel.split("/")))
+    try:
+        inside = os.path.commonpath([base, target]) == base
+    except ValueError:
+        inside = False
+    if not inside:
+        return {"error": "outside_root", "root": name, "path": "", "folders": []}
+
+    folders: list[dict[str, Any]] = []
+    files = 0
+    try:
+        entries = list(os.scandir(target))
+    except OSError:
+        return {"error": "not_found", "root": name, "path": rel, "folders": []}
+
+    for entry in entries:
+        try:
+            if entry.is_dir():
+                if entry.name.startswith("."):
+                    continue
+                direct = 0
+                children = 0
+                try:
+                    with os.scandir(entry.path) as inner:
+                        for item in inner:
+                            try:
+                                if item.is_dir():
+                                    if not item.name.startswith("."):
+                                        children += 1
+                                elif item.name.lower().endswith(MEDIA_EXTENSIONS):
+                                    direct += 1
+                            except OSError:
+                                continue
+                except OSError:
+                    pass
+                folders.append(
+                    {
+                        "name": entry.name,
+                        "path": f"{rel}/{entry.name}".strip("/"),
+                        "files": direct,
+                        "has_children": children > 0,
+                    }
+                )
+            elif entry.name.lower().endswith(MEDIA_EXTENSIONS):
+                files += 1
+        except OSError:
+            continue
+
+    folders.sort(key=lambda item: item["name"].lower())
+    return {
+        "root": name,
+        "path": rel,
+        "parent": rel.rpartition("/")[0] if rel else "",
+        "files": files,
+        "folders": folders,
+    }
+
+
+# --------------------------------------------------------------------------- index
+
+
+def _set_index_state(**values: Any) -> None:
+    with _INDEX_LOCK:
+        _INDEX_STATE.update(values)
+
+
+def _index_status() -> dict[str, Any]:
+    with _INDEX_LOCK:
+        status = dict(_INDEX_STATE)
+    path = _index_path()
+    ready = _index_ready()
+    status["ready"] = ready
+    status["path"] = path
+    # Counts live in the file, not in this process: after a restart the in-memory
+    # state is idle with zeros, which would under-report an existing index.
+    if ready and status["state"] != "running":
+        try:
+            con = sqlite3.connect(path, timeout=5)
+            try:
+                row = con.execute(
+                    "select count(*), coalesce(sum(has_workflow), 0), "
+                    "coalesce(sum(has_prompt), 0) from flags"
+                ).fetchone()
+            finally:
+                con.close()
+            status["scanned"] = int(row[0])
+            status["total"] = int(row[0])
+            status["has_workflow"] = int(row[1])
+            status["has_prompt"] = int(row[2])
+            if status["state"] == "idle":
+                status["state"] = "done"
+        except sqlite3.Error:
+            pass
+    return status
+
+
+def _build_index_blocking() -> None:
+    try:
+        from PIL import Image
+
+        from app.database.db import get_db_path
+
+        index_path = _index_path()
+        os.makedirs(os.path.dirname(index_path), exist_ok=True)
+        index = sqlite3.connect(index_path, timeout=30)
+        index.execute("pragma journal_mode=wal")
+        index.execute(
+            """
+            create table if not exists flags (
+                content_id text primary key,
+                path text,
+                mtime_ns integer,
+                has_workflow integer not null default 0,
+                has_prompt integer not null default 0,
+                checked_at real
+            )
+            """
+        )
+        index.commit()
+
+        source = sqlite3.connect(
+            f"file:{get_db_path()}?mode=ro", uri=True, timeout=15
+        )
+        try:
+            rows = source.execute(
+                """
+                select a.content_id, ac.path, ac.mtime_ns
+                  from assets a
+                  join asset_contents ac on ac.id = a.content_id
+                 where ac.is_missing = 0
+                   and lower(ac.path) like '%.png'
+                """
+            ).fetchall()
+        finally:
+            source.close()
+
+        known = {
+            row[0]: row[1]
+            for row in index.execute("select content_id, mtime_ns from flags")
+        }
+        _set_index_state(total=len(rows), scanned=0, state="running")
+
+        scanned = 0
+        workflows = 0
+        prompts = 0
+        for content_id, path, mtime_ns in rows:
+            if known.get(content_id) == mtime_ns:
+                scanned += 1
+                if scanned % 500 == 0:
+                    _set_index_state(scanned=scanned)
+                continue
+            has_workflow = 0
+            has_prompt = 0
+            try:
+                with Image.open(path) as image:
+                    info = image.info
+                has_workflow = 1 if "workflow" in info else 0
+                has_prompt = 1 if ("prompt" in info or "parameters" in info) else 0
+            except Exception:  # noqa: BLE001 - unreadable files are recorded as empty
+                pass
+            index.execute(
+                "insert or replace into flags values (?, ?, ?, ?, ?, ?)",
+                (content_id, path, mtime_ns, has_workflow, has_prompt, time.time()),
+            )
+            scanned += 1
+            workflows += has_workflow
+            prompts += has_prompt
+            if scanned % 100 == 0:
+                index.commit()
+                _set_index_state(scanned=scanned)
+
+        index.commit()
+        totals = index.execute(
+            "select coalesce(sum(has_workflow),0), coalesce(sum(has_prompt),0) from flags"
+        ).fetchone()
+        index.close()
+        _set_index_state(
+            state="done",
+            scanned=scanned,
+            has_workflow=int(totals[0]),
+            has_prompt=int(totals[1]),
+            finished_at=time.time(),
+        )
+    except Exception as error:  # noqa: BLE001 - surfaced through the status route
+        _set_index_state(state="error", error=str(error), finished_at=time.time())
+
+
+def _start_index() -> bool:
+    with _INDEX_LOCK:
+        if _INDEX_STATE["state"] == "running":
+            return False
+        _INDEX_STATE.update(
+            state="running", scanned=0, total=0, error=None, started_at=time.time()
+        )
+    thread = threading.Thread(
+        target=_build_index_blocking, name="waxa-asset-index", daemon=True
+    )
+    thread.start()
+    return True
+
+
+def refresh_index_if_present() -> None:
+    """Incremental top-up after a restart.
+
+    Only runs when the user already built the index once: a missing sidecar is
+    left alone, so nothing heavy happens until "has workflow" is first used.
+    Unchanged files are skipped by mtime, so a normal start costs seconds.
+    """
+    try:
+        if not os.path.exists(_assets_db_path()):
+            return
+        if not _index_ready():
+            return
+        _start_index()
+    except Exception as error:  # noqa: BLE001 - never block startup
+        print(f"[waxa-tools] asset index refresh skipped: {error}")
+
+
+# --------------------------------------------------------------------------- routes
+
+
+async def query_assets(request: web.Request) -> web.Response:
+    params = {key: request.query.get(key, "") for key in request.query}
+    try:
+        payload = await asyncio.to_thread(_query_sync, params)
+    except Exception as error:  # noqa: BLE001 - report, never 500 the loop
+        return web.json_response(
+            {"error": "query_failed", "message": str(error)}, status=500
+        )
+    if payload.get("error") == "index_missing":
+        return web.json_response(payload, status=409)
+    return web.json_response(payload, headers={"Cache-Control": "no-store"})
+
+
+async def index_start(_request: web.Request) -> web.Response:
+    started = _start_index()
+    return web.json_response(
+        {"started": started, "status": _index_status()},
+        status=202 if started else 409,
+    )
+
+
+async def index_status(_request: web.Request) -> web.Response:
+    return web.json_response(_index_status(), headers={"Cache-Control": "no-store"})
+
+
+async def asset_meta(request: web.Request) -> web.Response:
+    asset_id = request.query.get("id", "")
+    try:
+        payload = await asyncio.to_thread(_meta_sync, asset_id)
+    except Exception as error:  # noqa: BLE001 - report, never 500 the loop
+        return web.json_response(
+            {"error": "meta_failed", "message": str(error)}, status=500
+        )
+    if payload is None:
+        return web.json_response({"error": "asset_not_found"}, status=404)
+    return web.json_response(payload, headers={"Cache-Control": "no-store"})
+
+
+async def asset_folders(request: web.Request) -> web.Response:
+    payload = await asyncio.to_thread(
+        _folders_sync,
+        request.query.get("root", "output"),
+        request.query.get("path", ""),
+    )
+    return web.json_response(payload, headers={"Cache-Control": "no-store"})
+
+
+def register_routes() -> None:
+    global _ROUTES_REGISTERED
+    if _ROUTES_REGISTERED or os.environ.get("WAXA_DISABLE_ROUTES") == "1":
+        return
+    try:
+        from server import PromptServer
+    except Exception as error:  # noqa: BLE001 - only reached outside ComfyUI
+        print(f"[waxa-tools] asset query routes not registered: {error}")
+        return
+    instance = getattr(PromptServer, "instance", None)
+    if instance is None:
+        return
+    routes = getattr(instance, "routes", None)
+    if routes is None:
+        return
+    routes.get("/waxa/assets/query")(query_assets)
+    routes.post("/waxa/assets/index")(index_start)
+    routes.get("/waxa/assets/index/status")(index_status)
+    routes.get("/waxa/assets/meta")(asset_meta)
+    routes.get("/waxa/assets/folders")(asset_folders)
+    _ROUTES_REGISTERED = True
+    refresh_index_if_present()
+
+
+register_routes()
+
+
+__all__ = ["register_routes"]

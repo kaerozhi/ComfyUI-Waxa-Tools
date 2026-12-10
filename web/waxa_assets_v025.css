@@ -1,0 +1,1461 @@
+/*
+ * Waxa Assets — 1~5 star rating and tags for ComfyUI's built-in asset browser.
+ * Everything is namespaced with .waxa-assets-* so it cannot leak into the host UI.
+ */
+
+/* ---------- card overlay ---------- */
+
+.waxa-assets-overlay {
+    position: absolute;
+    inset: auto 0 0 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 6px;
+    background: linear-gradient(to top, rgb(0 0 0 / 0.72), rgb(0 0 0 / 0));
+    pointer-events: none;
+    font-family: var(--font-family, system-ui, sans-serif);
+}
+
+.waxa-assets-stars-host {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    pointer-events: auto;
+}
+
+.waxa-assets-stars {
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    line-height: 1;
+}
+
+.waxa-assets-star {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: rgb(255 255 255 / 0.42);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 18px;
+    text-align: center;
+    text-shadow: 0 1px 2px rgb(0 0 0 / 0.8);
+    transition: color 100ms ease, transform 100ms ease;
+}
+
+.waxa-assets-star:hover {
+    color: rgb(255 255 255 / 0.9);
+    transform: scale(1.15);
+}
+
+.waxa-assets-star.is-on {
+    color: #ffc93c;
+}
+
+.waxa-assets-tagbtn {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: rgb(0 0 0 / 0.35);
+    color: rgb(255 255 255 / 0.75);
+    cursor: pointer;
+    font-size: 11px;
+    line-height: 20px;
+    opacity: 0;
+    pointer-events: auto;
+    transition: opacity 120ms ease, background 120ms ease;
+}
+
+[data-testid="asset-card"]:hover .waxa-assets-tagbtn,
+[data-testid="asset-card"]:focus-within .waxa-assets-tagbtn,
+.waxa-assets-tagbtn:focus-visible {
+    opacity: 1;
+}
+
+.waxa-assets-tagbtn:hover {
+    background: rgb(0 0 0 / 0.65);
+    color: #fff;
+}
+
+@media (hover: none) {
+    .waxa-assets-tagbtn {
+        opacity: 1;
+    }
+}
+
+/* ---------- modal shell ---------- */
+
+.waxa-assets-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgb(0 0 0 / 0.55);
+    backdrop-filter: blur(4px);
+    font-family: var(--font-family, system-ui, sans-serif);
+}
+
+.waxa-assets-modal {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: min(1080px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px);
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 14px;
+    background: var(--comfy-menu-bg, #202020);
+    color: var(--fg-color, #e8e8e8);
+    box-shadow: 0 24px 80px rgb(0 0 0 / 0.55);
+    overflow: hidden;
+}
+
+.waxa-assets-modal.waxa-assets-small {
+    width: min(560px, calc(100vw - 32px));
+}
+
+.waxa-assets-backdrop.waxa-assets-standalone {
+    padding: 0;
+    background: var(--comfy-menu-bg, #202020);
+    backdrop-filter: none;
+}
+
+.waxa-assets-modal.waxa-assets-standalone {
+    width: 100vw;
+    max-width: none;
+    height: 100vh;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.waxa-assets-modal.waxa-assets-standalone .waxa-assets-scroll {
+    flex: 1;
+    max-height: none;
+}
+
+.waxa-assets-modal.waxa-assets-standalone .waxa-assets-folders {
+    max-height: none;
+}
+
+.waxa-assets-modal.waxa-assets-standalone .waxa-assets-masonry {
+    column-width: 240px;
+}
+
+.waxa-assets-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid var(--border-color, #3c3c3c);
+}
+
+.waxa-assets-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.waxa-assets-kicker {
+    color: var(--p-primary-color, #5b9dff);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+
+.waxa-assets-heading h2 {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 650;
+    line-height: 1.2;
+}
+
+.waxa-assets-subtitle {
+    margin: 0;
+    max-width: 62ch;
+    overflow: hidden;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.waxa-assets-close {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 22px;
+    line-height: 1;
+}
+
+.waxa-assets-close:hover {
+    background: var(--comfy-input-bg, #333);
+}
+
+.waxa-assets-header-actions {
+    display: flex;
+    flex: none;
+    gap: 6px;
+}
+
+/* ---------- body ---------- */
+
+.waxa-assets-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 18px 20px;
+    overflow: auto;
+}
+
+.waxa-assets-textarea {
+    width: 100%;
+    min-height: 120px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 8px;
+    background: var(--comfy-input-bg, #2a2a2a);
+    color: inherit;
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    resize: vertical;
+}
+
+.waxa-assets-textarea:focus,
+.waxa-assets-input:focus {
+    border-color: var(--p-primary-color, #5b9dff);
+    outline: none;
+}
+
+.waxa-assets-hint {
+    margin: 0;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.waxa-assets-status {
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: var(--comfy-input-bg, #2a2a2a);
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 12px;
+    line-height: 1.5;
+    word-break: break-word;
+}
+
+.waxa-assets-status:empty {
+    display: none;
+}
+
+.waxa-assets-status[data-kind="error"] {
+    background: rgb(229 72 77 / 0.16);
+    color: #ff8d90;
+}
+
+.waxa-assets-status[data-kind="success"] {
+    background: rgb(48 164 108 / 0.16);
+    color: #63d196;
+}
+
+/* ---------- toolbar ---------- */
+
+.waxa-assets-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border-color, #3c3c3c);
+}
+
+.waxa-assets-toolbar.waxa-assets-toolbar-single {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.waxa-assets-toolbar-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.waxa-assets-input {
+    height: 30px;
+    min-width: 180px;
+    flex: 1 1 200px;
+    padding: 0 10px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 8px;
+    background: var(--comfy-input-bg, #2a2a2a);
+    color: inherit;
+    font-family: inherit;
+    font-size: 12px;
+}
+
+.waxa-assets-select {
+    height: 30px;
+    flex: none;
+    padding: 0 8px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 8px;
+    background: var(--comfy-input-bg, #2a2a2a);
+    color: inherit;
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.waxa-assets-select:focus {
+    border-color: var(--p-primary-color, #5b9dff);
+    outline: none;
+}
+
+.waxa-assets-chip {
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 28px;
+    white-space: nowrap;
+    transition: background 120ms ease, border-color 120ms ease;
+}
+
+.waxa-assets-divider {
+    width: 1px;
+    height: 18px;
+    margin: 0 2px;
+    background: var(--border-color, #3c3c3c);
+    flex: none;
+}
+
+.waxa-assets-chip:hover {
+    background: var(--comfy-input-bg, #333);
+}
+
+.waxa-assets-chip.is-active {
+    border-color: transparent;
+    background: var(--p-primary-color, #5b9dff);
+    color: #fff;
+}
+
+.waxa-assets-chip.primary {
+    border-color: transparent;
+    background: var(--p-primary-color, #5b9dff);
+    color: #fff;
+}
+
+.waxa-assets-chip.primary:hover {
+    filter: brightness(1.08);
+}
+
+/* ---------- results grid ---------- */
+
+.waxa-assets-scroll {
+    flex: 1;
+    min-height: 0;
+    max-height: min(62vh, 720px);
+    overflow-y: auto;
+}
+
+/* ---------- folder panel ---------- */
+
+.waxa-assets-browse {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+
+.waxa-assets-browse > .waxa-assets-scroll {
+    flex: 1;
+    min-width: 0;
+}
+
+.waxa-assets-folders {
+    display: flex;
+    flex: 0 0 232px;
+    flex-direction: column;
+    width: 232px;
+    min-height: 0;
+    max-height: min(62vh, 720px);
+    border-left: 1px solid var(--border-color, #3c3c3c);
+    background: var(--comfy-input-bg, #232323);
+}
+
+.waxa-assets-folder-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px 4px;
+}
+
+.waxa-assets-folder-head h3 {
+    margin: 0;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.waxa-assets-folder-close {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--descrip-text, #a0a0a0);
+    cursor: pointer;
+    font-size: 15px;
+    line-height: 1;
+}
+
+.waxa-assets-folder-close:hover {
+    background: rgb(255 255 255 / 0.08);
+    color: inherit;
+}
+
+.waxa-assets-folder-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 0 12px 8px;
+    border-bottom: 1px solid var(--border-color, #3c3c3c);
+}
+
+.waxa-assets-folder-root {
+    width: 100%;
+}
+
+.waxa-assets-folder-path {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border-color, #3c3c3c);
+    font-size: 11px;
+}
+
+.waxa-assets-folder-crumb {
+    padding: 1px 3px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--p-primary-color, #5b9dff);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 11px;
+    line-height: 16px;
+    text-align: left;
+}
+
+.waxa-assets-folder-crumb:hover {
+    background: rgb(91 157 255 / 0.14);
+}
+
+.waxa-assets-folder-crumb + .waxa-assets-folder-crumb::before {
+    margin-right: 3px;
+    color: var(--descrip-text, #a0a0a0);
+    content: "/";
+}
+
+.waxa-assets-folder-crumb.is-active {
+    color: inherit;
+    font-weight: 600;
+}
+
+.waxa-assets-folder-tree {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 6px 0 10px;
+}
+
+.waxa-assets-folder-row {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    min-height: 26px;
+    padding-right: 8px;
+}
+
+.waxa-assets-folder-row:hover {
+    background: rgb(255 255 255 / 0.05);
+}
+
+.waxa-assets-folder-row.is-active {
+    background: rgb(91 157 255 / 0.16);
+}
+
+.waxa-assets-folder-twisty {
+    flex: none;
+    width: 16px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--descrip-text, #a0a0a0);
+    cursor: pointer;
+    font-size: 10px;
+    line-height: 1;
+}
+
+.waxa-assets-folder-twisty:disabled {
+    cursor: default;
+    opacity: 0;
+}
+
+.waxa-assets-folder-name {
+    flex: 1;
+    min-width: 0;
+    padding: 2px 0;
+    overflow: hidden;
+    border: 0;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.waxa-assets-folder-count {
+    flex: none;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 10px;
+    opacity: 0.8;
+}
+
+.waxa-assets-folder-empty {
+    padding: 12px;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 11px;
+}
+
+@media (max-width: 900px) {
+    .waxa-assets-folders {
+        flex-basis: 186px;
+        width: 186px;
+    }
+}
+
+.waxa-assets-masonry {
+    column-width: 220px;
+    column-gap: 12px;
+    padding: 14px 20px;
+}
+
+.waxa-assets-tile {
+    display: block;
+    break-inside: avoid;
+    margin: 0 0 12px;
+    overflow: hidden;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 10px;
+    background: var(--comfy-input-bg, #262626);
+    content-visibility: auto;
+    contain-intrinsic-size: 220px 260px;
+}
+
+.waxa-assets-tile-media {
+    position: relative;
+    background: rgb(0 0 0 / 0.25);
+    cursor: zoom-in;
+}
+
+.waxa-assets-tile-media img,
+.waxa-assets-tile-media video {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.waxa-assets-tile-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px 9px 9px;
+    min-width: 0;
+}
+
+.waxa-assets-audio {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 120px;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 12px;
+}
+
+.waxa-assets-audio-icon {
+    font-size: 24px;
+    line-height: 1;
+}
+
+.waxa-assets-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 12px;
+    padding: 14px 20px;
+    overflow-y: auto;
+    min-height: 0;
+    max-height: min(62vh, 720px);
+}
+
+.waxa-assets-result {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 10px;
+    background: var(--comfy-input-bg, #262626);
+}
+
+.waxa-assets-result-image {
+    position: relative;
+    aspect-ratio: 1 / 1;
+    background: rgb(0 0 0 / 0.25);
+}
+
+.waxa-assets-result-image img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    cursor: zoom-in;
+}
+
+.waxa-assets-result-body {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 10px 10px;
+    min-width: 0;
+}
+
+.waxa-assets-result-name {
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.waxa-assets-result-tags {
+    overflow: hidden;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.waxa-assets-result-meta {
+    overflow: hidden;
+    color: var(--descrip-text, #8d8d8d);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.waxa-assets-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.waxa-assets-badge {
+    padding: 0 5px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 4px;
+    color: var(--descrip-text, #b0b0b0);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    line-height: 15px;
+}
+
+.waxa-assets-badge[data-kind="wf"] {
+    border-color: rgb(91 157 255 / 0.5);
+    color: var(--p-primary-color, #5b9dff);
+}
+
+.waxa-assets-result-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+}
+
+.waxa-assets-mini {
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--descrip-text, #c8c8c8);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 11px;
+    line-height: 20px;
+}
+
+.waxa-assets-mini:hover {
+    background: var(--comfy-menu-bg, #333);
+    color: var(--fg-color, #fff);
+}
+
+.waxa-assets-no-preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    color: var(--descrip-text, #888);
+    font-size: 12px;
+}
+
+.waxa-assets-empty {
+    grid-column: 1 / -1;
+    padding: 48px 16px;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 13px;
+    text-align: center;
+}
+
+/* ---------- footer ---------- */
+
+.waxa-assets-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 20px;
+    border-top: 1px solid var(--border-color, #3c3c3c);
+}
+
+.waxa-assets-footer.waxa-assets-results-footer {
+    justify-content: center;
+}
+
+.waxa-assets-button {
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 8px;
+    background: var(--comfy-input-bg, #2f2f2f);
+    color: inherit;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 13px;
+}
+
+.waxa-assets-button:hover {
+    background: var(--comfy-menu-bg, #3a3a3a);
+}
+
+.waxa-assets-button.primary {
+    border-color: transparent;
+    background: var(--p-primary-color, #5b9dff);
+    color: #fff;
+}
+
+.waxa-assets-button.primary:hover {
+    filter: brightness(1.08);
+}
+
+.waxa-assets-button:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+
+/* Raised vs inset: buttons sit above the menu surface, fields sink into it.
+   Relative white/black overlays keep the effect in light and dark themes. */
+.waxa-assets-chip,
+.waxa-assets-button:not(.primary) {
+    border-color: rgb(255 255 255 / 0.08);
+    background: rgb(255 255 255 / 0.09);
+}
+
+.waxa-assets-chip:hover,
+.waxa-assets-button:not(.primary):hover {
+    background: rgb(255 255 255 / 0.15);
+}
+
+.waxa-assets-select,
+.waxa-assets-input,
+.waxa-assets-textarea,
+.waxa-assets-date,
+.waxa-assets-pageinput {
+    background: rgb(0 0 0 / 0.28);
+}
+
+/* ---------- filter bar injected into the native asset browser ---------- */
+
+.waxa-assets-filterbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0;
+}
+
+.waxa-assets-filterlabel {
+    color: var(--p-primary-color, #5b9dff);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+}
+
+.waxa-assets-fab {
+    position: fixed;
+    right: 22px;
+    bottom: 26px;
+    z-index: 9000;
+    height: 34px;
+    padding: 0 14px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: var(--p-primary-color, #5b9dff);
+    color: #fff;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+}
+
+.waxa-assets-fab:hover {
+    filter: brightness(1.08);
+}
+
+/* Top bar launcher: lives inside ComfyUI's own action bar (new frontend) or the
+   legacy menu container, so it must not depend on the dialog being open. */
+.waxa-assets-launch {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 32px;
+    margin: 0 3px;
+    padding: 0 14px;
+    border: 1px solid rgb(96 165 250 / 0.5);
+    border-radius: 999px;
+    background: linear-gradient(180deg, #3b82f6, #2563eb);
+    color: #fff;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    box-shadow:
+        0 1px 2px rgb(0 0 0 / 0.35),
+        inset 0 1px 0 rgb(255 255 255 / 0.18);
+    transition:
+        background 0.15s ease,
+        box-shadow 0.15s ease,
+        transform 0.1s ease;
+}
+
+.waxa-assets-launch:hover {
+    border-color: rgb(147 197 253 / 0.75);
+    background: linear-gradient(180deg, #4b8dfa, #2f6fe4);
+    color: #fff;
+    box-shadow:
+        0 2px 8px rgb(37 99 235 / 0.45),
+        inset 0 1px 0 rgb(255 255 255 / 0.22);
+}
+
+.waxa-assets-launch:active {
+    transform: translateY(1px);
+}
+
+.waxa-assets-launch:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+}
+
+.waxa-assets-launch-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+}
+
+.waxa-assets-launch-icon svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+}
+
+@media (max-width: 980px) {
+    .waxa-assets-launch-label {
+        display: none;
+    }
+}
+
+/* ---------- fallback toast ---------- */
+
+.waxa-assets-filterwrap {
+    position: relative;
+    display: flex;
+}
+
+.waxa-assets-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 300px;
+    padding: 12px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 10px;
+    background: var(--comfy-menu-bg, #202020);
+    box-shadow: 0 16px 40px rgb(0 0 0 / 0.5);
+}
+
+.waxa-assets-popover-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.waxa-assets-popover-label {
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 11px;
+    min-width: 44px;
+}
+
+.waxa-assets-popover-dash {
+    color: var(--descrip-text, #7a7a7a);
+}
+
+.waxa-assets-popover-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    padding-top: 2px;
+}
+
+.waxa-assets-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--fg-color, #e8e8e8);
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.waxa-assets-check input {
+    accent-color: var(--p-primary-color, #5b9dff);
+}
+
+.waxa-assets-date {
+    height: 28px;
+    padding: 0 6px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 7px;
+    background: var(--comfy-input-bg, #2a2a2a);
+    color: inherit;
+    font-family: inherit;
+    font-size: 11px;
+    color-scheme: dark;
+}
+
+.waxa-assets-pager {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.waxa-assets-pageinput {
+    width: 60px;
+    height: 30px;
+    padding: 0 4px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 8px;
+    background: var(--comfy-input-bg, #2a2a2a);
+    color: inherit;
+    font-family: inherit;
+    font-size: 12px;
+    text-align: center;
+}
+
+.waxa-assets-pagetotal {
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 12px;
+}
+
+/* ---------- lightbox ---------- */
+
+.waxa-assets-lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 100001;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px 72px 64px;
+    background: rgb(0 0 0 / 0.92);
+    font-family: var(--font-family, system-ui, sans-serif);
+}
+
+.waxa-assets-lightbox-stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    max-width: 100%;
+    max-height: calc(100vh - 96px);
+}
+
+.waxa-assets-lightbox-stage img,
+.waxa-assets-lightbox-stage video {
+    max-width: 100%;
+    max-height: calc(100vh - 96px);
+    object-fit: contain;
+    border-radius: 6px;
+}
+
+.waxa-assets-lightbox-nav {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: rgb(255 255 255 / 0.1);
+    color: #fff;
+    cursor: pointer;
+    font-size: 26px;
+    line-height: 44px;
+}
+
+.waxa-assets-lightbox-nav:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.2);
+}
+
+.waxa-assets-lightbox-nav:disabled {
+    opacity: 0.25;
+    cursor: default;
+}
+
+.waxa-assets-lightbox-close {
+    position: absolute;
+    top: 16px;
+    right: 20px;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+    font-size: 26px;
+    line-height: 36px;
+}
+
+.waxa-assets-lightbox-close:hover {
+    background: rgb(255 255 255 / 0.12);
+}
+
+.waxa-assets-lightbox-bar {
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    color: rgb(255 255 255 / 0.85);
+    font-size: 12px;
+}
+
+.waxa-assets-lightbox-title {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.waxa-assets-lightbox-counter {
+    color: rgb(255 255 255 / 0.6);
+    font-variant-numeric: tabular-nums;
+}
+
+.waxa-assets-lightbox-link {
+    color: var(--p-primary-color, #5b9dff);
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.waxa-assets-lightbox-link:hover {
+    text-decoration: underline;
+}
+
+/* ---------- card context menu ---------- */
+
+.waxa-assets-menu {
+    position: fixed;
+    z-index: 100002;
+    display: flex;
+    flex-direction: column;
+    min-width: 208px;
+    padding: 5px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 10px;
+    background: var(--comfy-menu-bg, #202020);
+    box-shadow: 0 18px 48px rgb(0 0 0 / 0.55);
+    font-family: var(--font-family, system-ui, sans-serif);
+}
+
+.waxa-assets-menu-item {
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-color, #e8e8e8);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.waxa-assets-menu-item:hover:not(:disabled) {
+    background: var(--p-primary-color, #5b9dff);
+    color: #fff;
+}
+
+.waxa-assets-menu-item:disabled {
+    color: var(--descrip-text, #7a7a7a);
+    cursor: default;
+}
+
+.waxa-assets-toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 100002;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-width: 360px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-left: 3px solid var(--p-primary-color, #5b9dff);
+    border-radius: 10px;
+    background: var(--comfy-menu-bg, #202020);
+    color: var(--fg-color, #e8e8e8);
+    box-shadow: 0 16px 48px rgb(0 0 0 / 0.5);
+    font-family: var(--font-family, system-ui, sans-serif);
+    font-size: 12px;
+}
+
+.waxa-assets-toast strong {
+    font-size: 13px;
+}
+
+.waxa-assets-toast span {
+    color: var(--descrip-text, #a0a0a0);
+    line-height: 1.5;
+}
+
+.waxa-assets-toast[data-kind="error"] {
+    border-left-color: #e5484d;
+}
+
+.waxa-assets-toast[data-kind="success"] {
+    border-left-color: #30a46c;
+}
+
+.waxa-assets-toast[data-kind="warning"] {
+    border-left-color: #f5a524;
+}
+
+/* ---------- utility ---------- */
+
+.waxa-assets-modal [hidden],
+.waxa-assets-status[hidden],
+.waxa-assets-lightbox [hidden] {
+    display: none !important;
+}
+
+/* ---------- toolbar groups ---------- */
+
+.waxa-assets-searchgroup {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+}
+
+.waxa-assets-searchgroup .waxa-assets-input {
+    width: 230px;
+    min-width: 150px;
+    flex: 0 1 230px;
+}
+
+.waxa-assets-filtergroup {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-left: auto;
+}
+
+.waxa-assets-menu-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background: rgb(255 255 255 / 0.1);
+}
+
+.waxa-assets-menu-item.is-danger {
+    color: #ff8a8a;
+}
+
+.waxa-assets-menu-item.is-danger:hover:not(:disabled) {
+    background: #c0392b;
+    color: #fff;
+}
+
+/* ---------- lightbox generation data ---------- */
+
+.waxa-assets-lightbox-body {
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    gap: 14px;
+    width: 100%;
+    height: calc(100vh - 108px);
+    min-height: 0;
+}
+
+.waxa-assets-lightbox-body .waxa-assets-lightbox-stage {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-height: 100%;
+}
+
+.waxa-assets-lightbox-body .waxa-assets-lightbox-stage img,
+.waxa-assets-lightbox-body .waxa-assets-lightbox-stage video {
+    max-height: calc(100vh - 128px);
+}
+
+.waxa-assets-lightbox-info {
+    flex: 0 0 360px;
+    max-width: 40vw;
+    overflow-y: auto;
+    padding: 14px 15px;
+    border: 1px solid rgb(255 255 255 / 0.1);
+    border-radius: 10px;
+    background: rgb(20 20 22 / 0.92);
+    color: #e8e8e8;
+    font-size: 12px;
+    line-height: 1.55;
+    text-align: left;
+}
+
+.waxa-assets-gen-titlebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.waxa-assets-gen-titlebar h3 {
+    margin: 0;
+    font-size: 15px;
+}
+
+.waxa-assets-gen-copy {
+    border: 1px solid rgb(255 255 255 / 0.18);
+    border-radius: 6px;
+    padding: 2px 8px;
+    background: transparent;
+    color: #9dc0ff;
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.waxa-assets-gen-copy:hover:not(:disabled) {
+    background: rgb(91 157 255 / 0.18);
+}
+
+.waxa-assets-gen-copy:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.waxa-assets-gen-section {
+    border-top: 1px solid rgb(255 255 255 / 0.08);
+    padding-top: 10px;
+    margin-top: 10px;
+}
+
+.waxa-assets-gen-section:first-of-type {
+    border-top: 0;
+    margin-top: 0;
+    padding-top: 0;
+}
+
+.waxa-assets-gen-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+}
+
+.waxa-assets-gen-head h4 {
+    margin: 0;
+    color: #9a9a9a;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.waxa-assets-gen-text {
+    margin: 0;
+    color: #cfcfcf;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.waxa-assets-gen-res {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 0;
+}
+
+.waxa-assets-gen-badge {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgb(91 157 255 / 0.18);
+    color: #8fbaff;
+    font-size: 10px;
+}
+
+.waxa-assets-gen-name {
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.waxa-assets-gen-weight {
+    color: #8a8a8a;
+    font-variant-numeric: tabular-nums;
+}
+
+.waxa-assets-gen-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.waxa-assets-gen-chip {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgb(255 255 255 / 0.06);
+    color: #c9c9c9;
+}
+
+.waxa-assets-gen-chip b {
+    color: #8fbaff;
+    font-weight: 600;
+}
+
+.waxa-assets-gen-empty,
+.waxa-assets-gen-loading {
+    color: #8a8a8a;
+}
+
+@media (max-width: 900px) {
+    .waxa-assets-lightbox-body {
+        flex-direction: column;
+        height: calc(100vh - 120px);
+    }
+
+    .waxa-assets-lightbox-info {
+        flex: 0 0 auto;
+        width: 100%;
+        max-width: none;
+        max-height: 38vh;
+    }
+}
+
+/* ---------- organise dialog ---------- */
+
+.waxa-assets-organize {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.waxa-assets-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.waxa-assets-field-label {
+    color: var(--descrip-text, #9a9a9a);
+    font-size: 11px;
+}
+
+.waxa-assets-field .waxa-assets-input {
+    width: 100%;
+    flex: none;
+}
+
+.waxa-assets-field .waxa-assets-ageinput {
+    width: 120px;
+}
+
+.waxa-assets-organize-result {
+    white-space: pre-wrap;
+    max-height: 190px;
+    overflow: auto;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+}

@@ -30,3 +30,10 @@ try:
     from . import civitai_publish  # noqa: F401  (import registers the HTTP routes)
 except Exception as error:  # noqa: BLE001 - pack-level guard
     print(f"[waxa-tools] Civitai publish routes unavailable: {error}")
+
+# Asset queries read ComfyUI's assets database directly; they are independent of
+# both the node list and the Civitai routes.
+try:
+    from . import assets_query  # noqa: F401  (import registers the HTTP routes)
+except Exception as error:  # noqa: BLE001 - pack-level guard
+    print(f"[waxa-tools] Asset query routes unavailable: {error}")
