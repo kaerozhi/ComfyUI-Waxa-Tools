@@ -37,3 +37,10 @@ try:
     from . import assets_query  # noqa: F401  (import registers the HTTP routes)
 except Exception as error:  # noqa: BLE001 - pack-level guard
     print(f"[waxa-tools] Asset query routes unavailable: {error}")
+
+# Output organisation is optional: it only runs when the user enables it, but a
+# broken module must not take the asset browser down with it.
+try:
+    from . import organize  # noqa: F401  (import registers the HTTP routes)
+except Exception as error:  # noqa: BLE001 - pack-level guard
+    print(f"[waxa-tools] Organise routes unavailable: {error}")
