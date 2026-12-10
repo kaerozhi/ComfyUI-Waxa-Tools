@@ -487,6 +487,9 @@ function injectIntoOpenMenu() {
 
     const menus = [...document.querySelectorAll('[role="menu"]')].filter(
         (menu) => {
+            // The Waxa asset browser draws its own menu and already has both
+            // CivitAI entries; injecting here is what produced duplicates.
+            if (menu.classList.contains("waxa-assets-menu")) return false;
             const rect = menu.getBoundingClientRect();
             return rect.width > 0 && rect.height > 0;
         },
@@ -1199,6 +1202,22 @@ async function openPublishDialog(asset) {
 }
 
 // ----------------------------------------------------------------------- extension
+
+// Cross-extension hook: the Waxa asset window draws its own cards, so the
+// native right-click menu never fires there. Expose the same publish flow with
+// a plain asset descriptor {filename, type, subfolder, title}.
+window.waxaCivitai = {
+    open(asset) {
+        if (!asset?.filename) return false;
+        void openPublishDialog(asset);
+        return true;
+    },
+    quick(asset) {
+        if (!asset?.filename) return false;
+        void quickPublish(asset);
+        return true;
+    },
+};
 
 app.registerExtension({
     name: EXTENSION_NAME,
