@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-waxa-tools"
-version = "0.2.5"
-description = "ComfyUI utilities: model-name save prefixes and one-click Civitai publishing from the asset sidebar."
+version = "0.3.0"
+description = "ComfyUI utilities: model-name save prefixes, asset browser with ratings/tags, Civitai publishing, and output organizer."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
