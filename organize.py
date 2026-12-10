@@ -18,6 +18,7 @@ import re
 import shutil
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from aiohttp import web
@@ -39,7 +40,9 @@ IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 VIDEO_EXTENSIONS = (".mp4", ".webm", ".mov", ".mkv", ".m4v")
 MEDIA_EXTENSIONS = IMAGE_EXTENSIONS + VIDEO_EXTENSIONS
 TOKEN_RE = re.compile(r"<([^<>]+)>")
-SEQ_RE = re.compile(r"^0+[xX]?$")
+# A sequence token is either zero-padded digits ("000"), an explicit width
+# with an optional "x" suffix ("000x"), or a bare "x" (width 1).
+SEQ_RE = re.compile(r"^(?:0+[xX]?|[xX])$")
 INVALID_CHARS = re.compile(r'[<>:"|?*\x00-\x1f]')
 SEQ_SENTINEL = "__WAXA_SEQ__"
 
@@ -163,10 +166,12 @@ def _format_date(moment: datetime, pattern: str) -> str:
 
 def _clean_segment(value: str) -> str:
     value = INVALID_CHARS.sub("", value)
-    value = value.strip().strip(".")
+    value = value.strip().strip(".- ")
     value = re.sub(r"-{2,}", "-", value)
     value = re.sub(r" {2,}", " ", value)
-    return value
+    # Collapsing runs can leave a lone separator at an edge (e.g. an empty
+    # optional title at the end of the template), so trim once more.
+    return value.strip(".- ")
 
 
 def _sequence_spec(template: str) -> tuple[str, int]:
@@ -358,7 +363,14 @@ def _organize_file(
                 re.escape(prefix) + r"\d+" + re.escape(suffix), stem, re.IGNORECASE
             )
         else:
-            organised = stem == f"{prefix}{suffix}"
+            # Without a sequence token the collision suffix is appended at
+            # the very end ("title-2"); accept it so a second scan does not
+            # keep incrementing an already-organised file.
+            organised = re.fullmatch(
+                re.escape(prefix) + re.escape(suffix) + r"(?:-\d+)?",
+                stem,
+                re.IGNORECASE,
+            )
         if organised:
             return {"moved": False, "reason": "already_organized"}
     target = _next_target(plan, reserved)
@@ -409,8 +421,9 @@ def _scan_blocking(config: dict[str, Any], limit: int = 200, dry_run: bool = Fal
             visited += 1
             if mtime <= cutoff:
                 candidates.append((mtime, path))
-        if visited > 20000:
-            break
+        # No hard cap on the walk: the move batch is already limited by
+        # ``limit``, and an early break depended on os.walk order and could
+        # silently skip older files in later directories.
     candidates.sort(reverse=True)
     moves: list[dict[str, Any]] = []
     skipped = 0
@@ -474,6 +487,22 @@ def _reseed_output() -> bool:
 # --------------------------------------------------------------------------- routes
 
 
+def _resolve_output_file(subfolder: str, filename: str) -> str | None:
+    """Join an output-relative path and reject traversal outside the output root.
+
+    Returns the absolute path, or ``None`` when the input is empty or escapes
+    the output directory. ``None`` is distinct from "file missing" so the route
+    can answer 400 (bad path) instead of 404 (not found).
+    """
+    if not filename or os.path.isabs(filename) or ".." in Path(filename).parts:
+        return None
+    root = os.path.abspath(_output_dir())
+    target = os.path.abspath(os.path.join(root, subfolder or "", filename))
+    if not _inside(root, target):
+        return None
+    return target
+
+
 async def get_config(_request: web.Request) -> web.Response:
     config = _load_config()
     config["default_template"] = DEFAULT_TEMPLATE
@@ -501,7 +530,9 @@ async def preview(request: web.Request) -> web.Response:
         return web.json_response({"error": "invalid_json"}, status=400)
     subfolder = str(payload.get("subfolder") or "")
     filename = str(payload.get("filename") or "")
-    path = os.path.join(_output_dir(), subfolder, filename)
+    path = _resolve_output_file(subfolder, filename)
+    if path is None:
+        return web.json_response({"error": "invalid_path"}, status=400)
     if not os.path.isfile(path):
         return web.json_response({"error": "file_not_found"}, status=404)
     result = await asyncio.to_thread(_organize_file, path, _load_config(), True)
@@ -538,7 +569,9 @@ async def organize_one(request: web.Request) -> web.Response:
     filename = str(payload.get("filename") or "")
     if not filename:
         return web.json_response({"error": "filename_required"}, status=400)
-    path = os.path.join(_output_dir(), subfolder, filename)
+    path = _resolve_output_file(subfolder, filename)
+    if path is None:
+        return web.json_response({"error": "invalid_path"}, status=400)
     if not os.path.isfile(path):
         return web.json_response({"error": "file_not_found"}, status=404)
     result = await asyncio.to_thread(_organize_file, path, config, False)

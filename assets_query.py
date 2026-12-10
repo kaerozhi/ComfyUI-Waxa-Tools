@@ -103,6 +103,23 @@ def _upper_bound(prefix: str) -> str:
     return prefix[:-1] + chr(ord(prefix[-1]) + 1)
 
 
+def _prefix_variants(prefix: str) -> list[str]:
+    """Return the prefix in both Windows and POSIX separator shapes.
+
+    ComfyUI normally stores native paths, but manually imported assets or a
+    restored database may use forward slashes. A single string range would
+    silently miss those rows, so every prefix is matched with both shapes.
+    """
+    if not prefix:
+        return []
+    variants = {prefix}
+    if os.sep == "\\":
+        variants.add(prefix.replace("\\", "/"))
+    else:
+        variants.add(prefix.replace("/", "\\"))
+    return list(variants)
+
+
 def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
@@ -114,10 +131,22 @@ def _csv(value: str | None) -> list[str]:
 
 
 def _relative_folder(value: str | None) -> str:
-    """Normalise a folder path to ``a/b/c`` with no leading slash or ``..``."""
+    """Normalise a folder path to ``a/b/c`` with no leading slash or ``..``.
+
+    ``..`` is resolved against the stack (``a/../b`` -> ``b``); a leading
+    ``..`` that would escape the root is dropped rather than allowed through.
+    """
     text = (value or "").replace("\\", "/").strip()
-    parts = [part for part in text.split("/") if part and part not in {".", ".."}]
-    return "/".join(parts)
+    stack: list[str] = []
+    for part in text.split("/"):
+        if not part or part == ".":
+            continue
+        if part == "..":
+            if stack:
+                stack.pop()
+            continue
+        stack.append(part)
+    return "/".join(stack)
 
 
 # --------------------------------------------------------------------------- query
@@ -189,10 +218,9 @@ def _build_where(query: dict[str, str]) -> tuple[list[str], list[Any]]:
     if chosen:
         clauses = []
         for prefix in chosen:
-            if not prefix:
-                continue
-            clauses.append("(ac.path >= ? and ac.path < ?)")
-            params.extend([prefix, _upper_bound(prefix)])
+            for variant in _prefix_variants(prefix):
+                clauses.append("(ac.path >= ? and ac.path < ?)")
+                params.extend([variant, _upper_bound(variant)])
         if clauses:
             where.append("(" + " or ".join(clauses) + ")")
 
@@ -246,12 +274,17 @@ def _build_where(query: dict[str, str]) -> tuple[list[str], list[Any]]:
         except ValueError:
             inside = False
         if inside:
-            prefix = target + os.sep
-            where.append("ac.path >= ? and ac.path < ?")
-            params.extend([prefix, _upper_bound(prefix)])
+            # Match both separator shapes; the two variants have equal length,
+            # so the non-recursive substr offset stays valid for either.
+            variants = _prefix_variants(target + os.sep)
+            range_clauses = []
+            for prefix in variants:
+                range_clauses.append("(ac.path >= ? and ac.path < ?)")
+                params.extend([prefix, _upper_bound(prefix)])
+            where.append("(" + " or ".join(range_clauses) + ")")
             if (query.get("folder_recursive") or "1").lower() not in {"1", "true"}:
                 # Only this folder: after the prefix there must be no separator.
-                after_prefix = len(prefix) + 1
+                after_prefix = len(variants[0]) + 1
                 where.append(
                     "(instr(substr(ac.path, ?), char(92)) = 0 "
                     "and instr(substr(ac.path, ?), '/') = 0)"
@@ -259,6 +292,37 @@ def _build_where(query: dict[str, str]) -> tuple[list[str], list[Any]]:
                 params.extend([after_prefix, after_prefix])
 
     return where, params
+
+
+def _tags_sync(limit: int) -> dict[str, Any]:
+    """Aggregate tag names for the filter autocomplete.
+
+    Rating tags (``waxa:rating:N``) are excluded because the rating dropdown
+    already covers them.
+    """
+    db_path = _assets_db_path()
+    if not os.path.exists(db_path):
+        return {"tags": []}
+    con = sqlite3.connect(
+        f"file:{db_path}?mode=ro", uri=True, timeout=15, check_same_thread=False
+    )
+    try:
+        rows = con.execute(
+            """
+            select tag_name, count(*) as n
+              from asset_tags
+             where tag_name is not null
+               and tag_name <> ''
+               and tag_name not like 'waxa:rating:%'
+             group by tag_name
+             order by n desc, tag_name collate nocase
+             limit ?
+            """,
+            (limit,),
+        ).fetchall()
+    finally:
+        con.close()
+    return {"tags": [{"name": row[0], "count": row[1]} for row in rows]}
 
 
 def _query_sync(query: dict[str, str]) -> dict[str, Any]:
@@ -926,6 +990,13 @@ def _build_index_blocking() -> None:
                    and lower(ac.path) like '%.png'
                 """
             ).fetchall()
+            # Content rows are shared by deduplicated assets and are only
+            # removed when the last reference is gone. Prune sidecar flags
+            # whose content was physically deleted, but keep flags for
+            # contents that still exist even if every asset row was deleted.
+            all_content_ids = {
+                row[0] for row in source.execute("select id from asset_contents")
+            }
         finally:
             source.close()
 
@@ -933,6 +1004,13 @@ def _build_index_blocking() -> None:
             row[0]: row[1]
             for row in index.execute("select content_id, mtime_ns from flags")
         }
+        stale = [content_id for content_id in known if content_id not in all_content_ids]
+        if stale:
+            index.executemany(
+                "delete from flags where content_id = ?",
+                [(content_id,) for content_id in stale],
+            )
+            index.commit()
         _set_index_state(total=len(rows), scanned=0, state="running")
 
         scanned = 0
@@ -1052,6 +1130,18 @@ async def asset_meta(request: web.Request) -> web.Response:
     return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
 
+async def asset_tags(request: web.Request) -> web.Response:
+    try:
+        limit = max(1, min(500, int(request.query.get("limit") or 200)))
+    except ValueError:
+        limit = 200
+    try:
+        payload = await asyncio.to_thread(_tags_sync, limit)
+    except Exception as error:  # noqa: BLE001 - autocomplete must not break the UI
+        return web.json_response({"tags": [], "error": str(error)}, status=200)
+    return web.json_response(payload, headers={"Cache-Control": "no-store"})
+
+
 async def asset_folders(request: web.Request) -> web.Response:
     payload = await asyncio.to_thread(
         _folders_sync,
@@ -1080,6 +1170,7 @@ def register_routes() -> None:
     routes.post("/waxa/assets/index")(index_start)
     routes.get("/waxa/assets/index/status")(index_status)
     routes.get("/waxa/assets/meta")(asset_meta)
+    routes.get("/waxa/assets/tags")(asset_tags)
     routes.get("/waxa/assets/folders")(asset_folders)
     _ROUTES_REGISTERED = True
     refresh_index_if_present()
