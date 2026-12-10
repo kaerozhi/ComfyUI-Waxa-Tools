@@ -7,6 +7,10 @@
 - **Model Name Extractor**：从 UNet 路径生成 `底模/日期/模型名` 保存前缀，直接接 SaveImage。
 - **Civitai 发布**：在 ComfyUI 资产视图右键发图到 Civitai（官方 MCP），支持编辑窗口和「快速发布」。
 - **PNG 元数据开关**：发布时可选择嵌入生成参数 / 提示词 / ComfyUI 工作流，默认参数开、提示词开、工作流关。
+- **资产评分 / 标签**：给内置资产管理器的每张图打 1~5 星、加自定义标签，并按评分 / 标签跨会话检索全库（需要 `--enable-assets`）。
+- **Waxa 资产浏览器**：顶栏按钮打开独立窗口，瀑布流 + 灯箱 + 右侧「生成数据」面板；支持搜索 / 排序 / 评分 / 范围 / 类型 / 日期 / 元数据筛选和右侧文件夹树，右键可复制提示词、在新标签页读工作流、导出、发布、删除。
+- **视频元数据**：灯箱对 MP4 / WebM 读取容器里 ComfyUI 写入的 `prompt` / `workflow`，和图片一样显示资源、参数与提示词。
+- **自动整理输出目录**：按模板把图片 / 视频移动到 `<底模>/<日期>/...`，可保护指定目录或只整理输出根目录；服务端定时扫描，不依赖浏览器开着。
 - **i18n**：自带 en / zh 翻译，`check_i18n.py` 作为验收闸门。
 
 ## 安装
@@ -26,9 +30,13 @@ git clone https://github.com/kaerozhi/ComfyUI-Waxa-Tools.git comfyui-waxa-tools
 custom_nodes/comfyui-waxa-tools/
 ├── __init__.py           # 注册入口
 ├── civitai_publish.py    # Civitai MCP 发布路由（HTTP，不是节点）
+├── assets_query.py       # 资产排序 / 过滤查询 + 工作流索引（HTTP，不是节点）
+├── organize.py           # 输出目录自动整理（模板 / 保护目录 / 定时扫描）
 ├── web/
 │   ├── civitai_publish_v025.js # 资产视图右键菜单 + 发布窗口
-│   └── civitai_v025.css
+│   ├── civitai_v025.css
+│   ├── waxa_assets_v025.js     # 资产浏览器：瀑布流 / 灯箱 / 文件夹树 / 整理设置
+│   └── waxa_assets_v025.css
 ├── nodes/
 │   ├── __init__.py       # MODULES 列表，加节点改这里
 │   └── model_name.py     # Model Name Extractor
@@ -264,6 +272,164 @@ ComfyUI 当前的资产右键菜单是硬编码在 `AssetsSidebarTab.vue` 里的
 | 连接超时 / 提示系统代理失败 | 在「高级 → 代理」里填 `http://127.0.0.1:7890`，或填 `none` 强制直连。留空时的顺序是：系统代理 → 直连 |
 | 测试显示“whoami 接口已下线” | Civitai 的 `whoami` 工具自身报错，不能据此判断 Key；直接点发布，权限问题会在发帖时返回 |
 | 发帖成功但图不显示 | Civitai 正在扫描，等它处理完；处理前不会公开 |
+
+---
+
+## 资产评分 / 标签（内置资产管理器）
+
+给 ComfyUI 自带资产浏览器补上 1~5 星评分、自定义标签，以及一个按评分 / 标签检索**全库**的独立视图。
+
+### 前提：必须开资产系统
+
+```bat
+python main.py ... --enable-assets
+```
+
+没开时资产没有持久 UUID，卡片上不会出现星级，只有会话历史。**命令行里每个参数之间必须有续行符 `^`**——少一个 `^`，`--enable-assets` 会变成一条独立命令，ComfyUI 照常启动但资产系统根本没开，表现为“加了参数还是看不到历史资产”。
+
+首次启动会在后台扫描 `output` / `input` / `models`：资产数从 0 开始逐步增加，**不用重启**。进度可看 `GET /api/assets/seed/status`，日志里会有 `Seeder start (roots=...)`。输出目录很大（几万张图）时，快速建索引约几十秒，补元数据会持续更久，但列表在索引阶段就能用。
+
+### 用法
+
+- **评分**：资产卡片底部 5 颗星，点第 N 颗 = N 星，再点同一颗 = 清除。
+- **标签**：卡片右下角 🏷，逗号分隔编辑；`input` / `output` / `temp` 这类系统标签删除会被后端拒绝并回显。
+- **筛选 / 排序**：资产浏览器右下角「Waxa 筛选」打开独立视图，跨会话检索整个库。工具栏一行搞定：
+  - 搜索框 + 搜索类型（名称 / 标签）；
+  - 排序：生成时间（文件 mtime）↑↓、入库时间、名称 A→Z / Z→A、大小、评分 ↑↓；
+  - 评分下拉：★5…★1 / 未评分；
+  - 来源下拉：媒体（输出 + 输入 + 临时）、输出、输入、临时、全部；
+  - 类型下拉：全部 / 图片 / 视频 / 音频；
+  - 「筛选」弹出层：有元数据 / 有工作流 / 有提示词、起止日期、标签（AND）。
+- **瀑布流**：图片按原始比例显示，列宽固定、列高独立，不裁切。
+- **灯箱**：点图在当前页面放大，← / → 切换，Esc 关闭，可「打开原图」；不会跳出去。
+- **右键菜单**：预览、在新标签页打开原图、在新标签页读取工作流、发布到 Civitai…、快速发布到 Civitai、复制文件名、编辑标签。Civitai 两项复用本包的发布流程（`window.waxaCivitai` 暴露）。
+- **分页**：底部上一页 / 下一页 + 页码输入框，可直接跳转到记得的那一页。
+
+入口说明：
+
+- ComfyUI 原生资产管理器**没有独立窗口/独立 URL**，它是左侧栏的一个 tab（命令面板里的 `Toggle Assets Sidebar`），选中节点图片时另有一个弹窗；两种卡片（弹窗的 `AssetCard`、侧栏的 `MediaAssetCard`）都会注入星级。
+- Waxa 自己的入口是页面右下角固定的「Waxa 筛选」按钮，只要屏幕上有资产卡片就会出现，弹窗和侧栏都能用。
+- **顶栏常驻入口**：ComfyUI 顶栏操作区（LoRA Manager 旁边）有一个「Waxa 资产」按钮，图标是四宫格；点它直接用独立窗口打开资产浏览器，不用再手输地址。窗口被浏览器拦截时自动退回当前页的全屏视图。
+- 独立窗口也可以手动打开：`http://127.0.0.1:8188/?waxa=assets`，或点筛选弹窗右上角的 `⤢`；这个模式会全屏铺满，适合当成图库窗口单独放一块屏。
+- 「在新标签页读取工作流」是真的新标签页：插件把 `?waxa=workflow&asset=<id>` 交给新页面，由前端自己的导入器解析 PNG 里的工作流，不会覆盖当前画布。
+
+### 为什么需要自己的查询接口
+
+ComfyUI 的 `GET /api/assets` 只支持 `name / created_at / updated_at / size / last_access_time` 排序，`metadata_filter` 已被官方标记为 unsupported，也没有「按星级排序」。所以 `assets_query.py` 用**只读连接**直接查同一个 SQLite 库：
+
+- 生成时间用 `asset_contents.mtime_ns`（`assets.created_at` 是入库时间，不是生成时间）；
+- 星级读 `json_extract(user_metadata, '$.waxa_rating')`；
+- 来源用 `asset_contents.path` 的目录前缀范围比较（`path >= 前缀 and path < 前缀+1`），比 `EXISTS(tag)` 快一倍；
+- 所有查询都在 `asyncio.to_thread` 里跑，10 万行级别约 1~3 秒，不会卡住 ComfyUI 的事件循环。
+
+### 工作流 / 提示词索引
+
+资产库只存文件名、尺寸这类 `system_metadata`，**不存** PNG 里的 prompt / workflow。首次勾选「有工作流」或「有提示词」时，插件会在后台建立一次索引：
+
+- 用 Pillow 只读 PNG 文本块，不加载像素；约 6.4 万张图 ≈ 3.5 分钟；
+- 结果写在 `<用户目录>/waxa_asset_flags.db`（本机实测 64,181 张 PNG，44,992 张含 workflow、62,782 张含 prompt）；
+- 按 `content_id + mtime_ns` 增量更新，文件没变就跳过；
+- 索引期间对话框会显示进度，ComfyUI 可以照常用；只对 PNG 生效，WebP / MP4 不计入。
+
+### 存储方式
+
+- 评分同时写入 `user_metadata.waxa_rating` 和标签 `waxa:rating:N`。前者给卡片显示，后者给筛选用——ComfyUI 的 `metadata_filter` 已标记 unsupported，只能靠标签检索。
+- `PUT /api/assets/{id}` 的 `user_metadata` 是**整份替换**，所以写入前先读详情、合并、再提交；同时改评分和标签不会互相覆盖。
+- 筛选视图走 `/api/assets?tags_any=output,temp,input&tags_none=missing,...`，模型文件（`models` 标签）不会混进来。
+
+### 限制
+
+- 资产系统在源码里标注为 beta，接口随 ComfyUI 升级可能变；选择器集中在 `web/waxa_assets_v025.js` 顶部的 `UUID_RE` 和 `injectCard` / `ensureFilterBar`。
+- 评分/标签只在本机数据库，不随图片文件走；换机器或删 `comfyui.db` 会丢。
+- 卡片只有在渲染出 `img` / `video` 之后才会注入星级，懒加载列表滚到才会出现，属正常。
+
+---
+
+## Waxa 资产浏览器
+
+内置资产管理器只能看「本次会话」生成的资产，且没有排序 / 过滤 / 评分入口。这个视图直接读 `comfyui.db`（只读连接），所以重启后仍然能翻全库。
+
+### 入口
+
+- 顶栏「Waxa 资产」按钮：打开独立窗口（`?waxa=assets`）；弹窗被拦截时回退为页内弹窗。
+- 资产卡片旁的悬浮按钮：在页内打开同一个视图。
+- 直接访问 `http://127.0.0.1:8188/?waxa=assets`。
+
+### 界面
+
+- **瀑布流**：按图片实际比例排版，不裁切；视频 / 音频用占位块。
+- **灯箱**：点击卡片在原窗口内预览，`←` / `→` 切换，`Esc` 关闭；右侧「生成数据」面板显示使用的资源、提示词 / 负向提示词、Steps / CFG / Seed / Sampler / Size 等参数，支持逐项复制和「复制全部」。
+- **工具栏**：搜索类型（文件名 / 标签）+ 搜索框；排序、评分、范围、类型；「筛选」里是元数据 / 工作流 / 提示词 / 时间段 / 标签；「整理」打开自动整理设置；「文件夹」展开右侧目录树。
+- **文件夹树**：按输出 / 输入 / 临时根目录懒加载，点击目录只显示该目录的资产；「包含子文件夹」默认开，关掉后只显示当前层级的文件。「全部文件夹」清除目录过滤。
+- **分页**：上一页 / 下一页 + 页码输入，页码框回车直接跳转。
+
+### 右键菜单
+
+预览 · 在新标签页打开原图 · 复制提示词 · 在新标签页读取工作流 · 导出工作流 · 发布到 CivitAI… · 快速发布到 CivitAI · 复制文件名 · 标签 · 删除。
+
+「在新标签页读取工作流」会打开 `?waxa=workflow&asset=<id>`，等 ComfyUI 前端就绪后把内嵌工作流载入新标签页，不会覆盖当前画布。「删除」只删资产记录（`DELETE /api/assets/{id}`），磁盘文件保留。
+
+### 视频元数据
+
+ComfyUI 的 `SaveVideo` 会把 API 格式的 `prompt`（以及开启保存时的 `workflow`）写进 MP4 / WebM 容器标签，灯箱通过 PyAV 读取这些标签，因此视频同样能显示资源、参数和提示词。没有内嵌标签的旧视频（或用其他工具转码过的文件）只会显示尺寸 / 时长 / 帧率。
+
+### 接口
+
+| 路由 | 作用 |
+|---|---|
+| `GET /waxa/assets/query` | 排序 / 过滤 / 分页查询 |
+| `GET /waxa/assets/meta?id=` | 单个资产的生成数据（图片 + 视频） |
+| `GET /waxa/assets/folders?root=&path=` | 目录树的下一层（含文件数与是否有子目录） |
+| `POST /waxa/assets/index` | 建立「有工作流 / 有提示词」侧车索引 |
+| `GET /waxa/assets/index/status` | 索引进度 |
+
+侧车索引位于 `<user_dir>/waxa_asset_flags.db`，只存 `content_id` 与两个布尔值，不动 ComfyUI 自己的库。
+
+---
+
+## 自动整理输出目录
+
+按模板把输出文件移动到子目录，默认关闭。配置写在 `<user_dir>/waxa_organize.json`，不碰 ComfyUI 的设置文件。
+
+### 模板变量
+
+| 变量 | 含义 |
+|---|---|
+| `<base model>` | Checkpoint 所在目录名（如 `Moss`）；取不到时为 `Unknown` |
+| `<date:yyyy-MM-dd>` | 文件修改时间，支持 `yyyy` `MM` `dd` `HH` `mm` `ss` |
+| `<finetuned model name>` | Checkpoint 文件名（不含扩展名） |
+| `<title:optional>` | PNG 文本块里的 `title` / `Title` / `name`；为空时连同相邻的 `-` 一起省略 |
+| `<000x>` | 目录内序号，位数 = `0` 的个数 + `x`；已有文件取最大值 +1 |
+| `<seed>` `<width>` `<height>` `<lora>` `<prompt:40>` | 生成参数；`prompt:N` 截断到 N 个字符 |
+
+默认模板：
+
+```
+<base model>/<date:yyyy-MM-dd>/<finetuned model name>-<title:optional>-<000x>
+```
+
+例：`Moss/2026-12-10/pornmasterMoss_v1-My Title-0001.png`；标题为空时是 `pornmasterMoss_v1-0001.png`。
+
+### 行为
+
+- **延迟扫描**：只处理修改时间早于 `min_age_minutes`（默认 2 分钟）的文件，避免刚保存就被移走导致预览 404。
+- **服务端定时器**：启用后每 5 分钟扫一次（每次最多 100 个），不需要打开资产页面；「立即整理」一次 50 个。
+- **幂等**：已经在目标目录、且文件名符合模板的文件不会被重新编号；第二次扫描不会产生 `-0001-1` 之类的副本。
+- **保护目录**：`protected` 里一行一个，相对输出目录或绝对路径；命中后整棵子树跳过。
+- **只整理根目录**：`root_only` 打开后只处理输出根目录下的文件，所有子文件夹自动受保护。
+- **索引刷新**：移动后调用 `POST /api/assets/seed {roots:["output"]}` 让 ComfyUI 重建路径（10 分钟最多一次）；资产的内容哈希不变，评分和标签不会丢。
+- **范围**：只处理输出目录内的图片和视频（png / jpg / webp / bmp / tif / mp4 / webm / mov / mkv / m4v）；输入、临时、模型目录不动。
+- **预览**：dry-run，最多列出 5 条 `源 → 目标`，不写盘。
+
+### 接口
+
+| 路由 | 作用 |
+|---|---|
+| `GET /waxa/organize/config` | 读取配置（含默认模板） |
+| `POST /waxa/organize/config` | 保存 `enabled` / `template` / `protected` / `root_only` / `min_age_minutes` |
+| `POST /waxa/organize/preview` | 单个文件的 dry-run |
+| `POST /waxa/organize/run` | 批量整理，`{dry_run, limit}` |
+| `POST /waxa/organize/file` | 整理单个已保存文件（供执行钩子调用） |
 
 ---
 
