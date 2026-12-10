@@ -4,7 +4,7 @@ import { api } from "../../scripts/api.js";
 const EXTENSION_NAME = "Waxa.CivitaiPublish";
 const API_BASE = "/waxa/civitai";
 const MENU_MARK = "waxaCivitai";
-const PLUGIN_VERSION = "0.3.0";
+const PLUGIN_VERSION = "0.3.1";
 
 const STRINGS = {
     zh: {

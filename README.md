@@ -234,7 +234,7 @@ Key 保存在本机：
 
 `proxy` 留空时跟随系统的 `HTTP(S)_PROXY`，**代理连不上会自动再试一次直连**；填 `none` 强制直连；填 `http://127.0.0.1:7890` 则固定走该代理（不再回退）。发布窗口的「高级 → 代理」可以直接改，不用手改 JSON。
 
-「测试连接」分两段：先用 5 秒检查本机后端（`/waxa/civitai/settings`），再给 Civitai 21 秒硬超时；界面上每秒显示“正在连接 Civitai… N 秒”，窗口标题会显示前后端版本号（当前 v0.3.0），任何一段卡住都会直接报出是哪一段。如果 Civitai 的 `whoami` 工具本身报 `user.getSelfStatus: Please use the public API instead`，窗口会显示黄色警告而不是“Key 无效”——那是 Civitai 侧接口下线，不代表 Key 有问题。
+「测试连接」分两段：先用 5 秒检查本机后端（`/waxa/civitai/settings`），再给 Civitai 21 秒硬超时；界面上每秒显示“正在连接 Civitai… N 秒”，窗口标题会显示前后端版本号（当前 v0.3.1），任何一段卡住都会直接报出是哪一段。如果 Civitai 的 `whoami` 工具本身报 `user.getSelfStatus: Please use the public API instead`，窗口会显示黄色警告而不是“Key 无效”——那是 Civitai 侧接口下线，不代表 Key 有问题。
 
 账号必须已经完成 onboarding、没有被静音（muted），否则 Civitai 会拒绝发帖。
 
@@ -268,7 +268,7 @@ ComfyUI 当前的资产右键菜单是硬编码在 `AssetsSidebarTab.vue` 里的
 | 提示 API Key 无效（401） | 重新生成 Full access Key；确认没有多余空格 |
 | 提示 403 / onboarding / muted | 到 Civitai 网页完成 onboarding，或解除静音 |
 | 提示 413 / 太大 | 图片超过 10 MB 且压缩后仍超限；先手动导出小一点的图 |
-| 测试连接一直转圈 | 先看 5 秒预检的结果：“本机后端没有响应”= 扩展路由没加载，重启 ComfyUI；“版本不一致”= 前端缓存或后端旧代码。前端 JS 已改名为 `civitai_publish_v025.js`，正常刷新即可绕开旧缓存；F12 Console 里会有 `[waxa] ... v0.3.0` 日志 |
+| 测试连接一直转圈 | 先看 5 秒预检的结果：“本机后端没有响应”= 扩展路由没加载，重启 ComfyUI；“版本不一致”= 前端缓存或后端旧代码。前端 JS 已改名为 `civitai_publish_v025.js`，正常刷新即可绕开旧缓存；F12 Console 里会有 `[waxa] ... v0.3.1` 日志 |
 | 连接超时 / 提示系统代理失败 | 在「高级 → 代理」里填 `http://127.0.0.1:7890`，或填 `none` 强制直连。留空时的顺序是：系统代理 → 直连 |
 | 测试显示“whoami 接口已下线” | Civitai 的 `whoami` 工具自身报错，不能据此判断 Key；直接点发布，权限问题会在发帖时返回 |
 | 发帖成功但图不显示 | Civitai 正在扫描，等它处理完；处理前不会公开 |
@@ -479,14 +479,18 @@ MODULES = (model_name, your_feature)
 
 ```powershell
 cd D:\AI\ComfyUI\custom_nodes\comfyui-waxa-tools
-python test_model_name.py                                      # 逻辑，33 条
+python test_model_name.py                                      # 模型名解析，33 条
 python test_civitai_publish.py                                 # Civitai 解析/压缩/元数据，24 条
+python test_organize.py                                        # 模板渲染/序号/幂等/路径校验，13 条
+python test_assets_query.py                                    # 筛选 SQL/分隔符/日期边界，10 条
 & "D:\AI\ComfyUI\venv\Scripts\python.exe" -X utf8 check_i18n.py  # i18n 闸门
 ```
 
 `test_model_name.py` 当前 **33/33 通过**，覆盖机器上全部 47 个真实 UNet 模型中的代表样本：Krea2 的 `Moody*`/`Muse*`/`kreamania*` 家族、MinimaxH3 的 `fl2va`/`ref2va`/`hybrid`、QwenImage21 带点版本号、SeedVR2 的 3b/7b、双扩展名、空输入。
 
 ## 版本
+
+`0.3.1` — 资产浏览器体验与整理器正确性修复。顶栏「Waxa 资产」按钮改为与 Manager 一致的纯色扁平样式（去渐变/描边/阴影、小圆角、线性图标）；工具栏在窄宽度下保持单行，限制下拉宽度并在悬停时显示完整选项。筛选条件（搜索、排序、评分、范围、类型、日期、标签、文件夹）自动记忆，下次打开恢复；标签筛选支持自动补全；视频卡片显示时长与分辨率；独立窗口在资产系统未开启时显示常驻引导与重试。整理器修复：无序号模板因重名生成的 `-2` 后缀在二次扫描时被继续递增、Windows 正斜杠路径导致文件夹过滤失效、扫描到 2 万文件提前中断、`<x>` 纯 x 序号宽度、可选变量为空时残留尾部连字符，以及整理预览/单文件接口的路径穿越校验；索引重建时清理已物理删除内容的侧车标记。新增 `test_organize.py`、`test_assets_query.py` 共 23 条离线测试。
 
 `0.3.0` — 新增独立 Waxa 资产浏览器：瀑布流、灯箱生成数据面板（图片与视频）、右侧文件夹树、评分/标签、搜索/排序/范围/类型/日期/元数据筛选与分页；PNG 工作流/提示词侧车索引；输出目录按模板自动整理（保护目录、仅根目录模式、延迟扫描、dry-run、服务端定时任务）。修复 seed 为 0 时被随机种子回退覆盖、评分后整页重建且评分排序可能停在空页、切换范围时文件夹树不刷新、整理后资产重建节流未生效等问题。
 
