@@ -2,7 +2,7 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.3.0";
+const PLUGIN_VERSION = "0.3.1";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -60,7 +60,8 @@ const STRINGS = {
         sortSize: "大小 ↓",
         sortRatingDesc: "评分 ↓",
         sortRatingAsc: "评分 ↑",
-        sourceMedia: "输出+输入+临时",
+        sourceMedia: "媒体",
+        sourceMediaTitle: "输出 + 输入 + 临时目录中的图片/视频/音频",
         sourceOutput: "输出",
         sourceInput: "输入",
         sourceTemp: "临时",
@@ -201,7 +202,8 @@ const STRINGS = {
         sortSize: "Largest first",
         sortRatingDesc: "Rating high→low",
         sortRatingAsc: "Rating low→high",
-        sourceMedia: "Output + input + temp",
+        sourceMedia: "Media",
+        sourceMediaTitle: "Images/videos/audio in output + input + temp folders",
         sourceOutput: "Output",
         sourceInput: "Input",
         sourceTemp: "Temp",
@@ -334,14 +336,17 @@ function gridIcon() {
     svg.setAttribute("width", "16");
     svg.setAttribute("height", "16");
     svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("fill", "currentColor");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.4");
+    svg.setAttribute("stroke-linejoin", "round");
     for (const [x, y] of [[1.5, 1.5], [9, 1.5], [1.5, 9], [9, 9]]) {
         const rect = document.createElementNS(ns, "rect");
         rect.setAttribute("x", String(x));
         rect.setAttribute("y", String(y));
         rect.setAttribute("width", "5.5");
         rect.setAttribute("height", "5.5");
-        rect.setAttribute("rx", "1");
+        rect.setAttribute("rx", "1.2");
         svg.append(rect);
     }
     return svg;
@@ -415,6 +420,32 @@ function warnDisabled() {
     if (state.warnedDisabled) return;
     state.warnedDisabled = true;
     toast("warning", T.disabledTitle, T.disabled);
+}
+
+// The standalone window (?waxa=assets) has no toast-only fallback: render a
+// persistent panel with a retry action instead of a blank page.
+function showAssetsUnavailable() {
+    closeResults();
+    const backdrop = element(
+        "div",
+        "waxa-assets-backdrop waxa-assets-standalone",
+    );
+    const card = element(
+        "div",
+        "waxa-assets-modal waxa-assets-standalone waxa-assets-unavailable",
+    );
+    const title = element("h2", "", T.disabledTitle);
+    const desc = element("p", "", T.disabled);
+    const retry = element("button", "waxa-assets-button primary", T.refresh);
+    retry.type = "button";
+    retry.addEventListener("click", () => {
+        state.assetsEnabled = null;
+        void openResults({ standalone: true });
+    });
+    card.append(title, desc, retry);
+    backdrop.append(card);
+    document.body.append(backdrop);
+    state.results = { backdrop, cleanup: null };
 }
 
 async function checkAssets() {
@@ -938,6 +969,38 @@ function formatSize(bytes) {
     return `${Math.max(1, Math.round(value / 1024))} KB`;
 }
 
+function formatDuration(seconds) {
+    const total = Math.max(0, Math.round(Number(seconds) || 0));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const secs = total % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return hours > 0
+        ? `${hours}:${pad(minutes)}:${pad(secs)}`
+        : `${minutes}:${pad(secs)}`;
+}
+
+// Last-used filter state, persisted across sessions. Only the query fields
+// are stored; the current page and the folder tree's expansion are not.
+const FILTER_STORAGE_KEY = "waxa-assets-filters-v1";
+
+function loadSavedFilters() {
+    try {
+        const raw = localStorage.getItem(FILTER_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveSavedFilters(filters) {
+    try {
+        localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify(filters));
+    } catch {
+        // Private mode / quota: filtering still works for the session.
+    }
+}
+
 function buildSelect(choices, value, onChange, prefix = "") {
     const select = element("select", "waxa-assets-select");
     for (const [optionValue, label] of choices) {
@@ -950,7 +1013,15 @@ function buildSelect(choices, value, onChange, prefix = "") {
         select.append(option);
     }
     select.value = value;
-    select.addEventListener("change", () => onChange(select.value));
+    const syncTitle = () => {
+        const selected = select.options[select.selectedIndex];
+        if (selected) select.title = selected.textContent.trim();
+    };
+    syncTitle();
+    select.addEventListener("change", () => {
+        syncTitle();
+        onChange(select.value);
+    });
     return select;
 }
 
@@ -1477,6 +1548,19 @@ function buildTile(asset, index, current) {
         video.preload = "metadata";
         video.playsInline = true;
         media.append(video);
+        video.addEventListener("loadedmetadata", () => {
+            const parts = [
+                formatTime(asset.mtime),
+                formatSize(asset.size),
+            ];
+            if (Number.isFinite(video.duration) && video.duration > 0) {
+                parts.push(formatDuration(video.duration));
+            }
+            if (video.videoWidth && video.videoHeight) {
+                parts.push(`${video.videoWidth}×${video.videoHeight}`);
+            }
+            metaLine.textContent = parts.filter(Boolean).join(" · ");
+        });
     } else if (asset.kind === "audio") {
         const box = element("div", "waxa-assets-audio");
         box.append(element("span", "waxa-assets-audio-icon", "♪"));
@@ -1501,13 +1585,12 @@ function buildTile(asset, index, current) {
     const name = element("div", "waxa-assets-result-name", asset.name || asset.id);
     name.title = asset.name || "";
     info.append(name);
-    info.append(
-        element(
-            "div",
-            "waxa-assets-result-meta",
-            `${formatTime(asset.mtime)} · ${formatSize(asset.size)}`,
-        ),
+    const metaLine = element(
+        "div",
+        "waxa-assets-result-meta",
+        `${formatTime(asset.mtime)} · ${formatSize(asset.size)}`,
     );
+    info.append(metaLine);
 
     const badges = element("div", "waxa-assets-badges");
     if (asset.has_workflow) {
@@ -1545,19 +1628,20 @@ function renderResultCards(current) {
 // ----------------------------------------------------------------------- dialog
 
 async function openResults(options = {}) {
+    const standalone = Boolean(options.standalone);
     // The first probe runs during setup and may have happened before the server
     // finished registering the routes. Re-probe once when the user actually
     // asks for the view, so a stale `false` does not lock the feature out.
     if (state.assetsEnabled === false) state.assetsEnabled = null;
     if (!state.assetsEnabled && !(await checkAssets())) {
-        warnDisabled();
+        if (standalone) showAssetsUnavailable();
+        else warnDisabled();
         return;
     }
     closeResults();
 
     const backdrop = element("div", "waxa-assets-backdrop");
     const modal = element("div", "waxa-assets-modal");
-    const standalone = Boolean(options.standalone);
     if (standalone) {
         backdrop.classList.add("waxa-assets-standalone");
         modal.classList.add("waxa-assets-standalone");
@@ -1646,6 +1730,8 @@ async function openResults(options = {}) {
         },
         T.labelSource,
     );
+    const mediaOption = [...sourceSelect.options].find((o) => o.value === "media");
+    if (mediaOption) mediaOption.title = T.sourceMediaTitle;
     const typeSelect = buildSelect(
         TYPE_CHOICES,
         "all",
@@ -1687,7 +1773,24 @@ async function openResults(options = {}) {
     const tagRow = element("div", "waxa-assets-popover-row");
     const tagInput = element("input", "waxa-assets-input");
     tagInput.placeholder = T.tagPlaceholder;
-    tagRow.append(tagInput);
+    // Native datalist completion for a single tag; comma-separated multi-tag
+    // editing keeps the whole value as the query (browser limitation).
+    const tagList = element("datalist", "waxa-assets-tag-list");
+    tagList.id = "waxa-assets-tag-list";
+    tagInput.setAttribute("list", tagList.id);
+    tagRow.append(tagInput, tagList);
+    void apiJson("/waxa/assets/tags?limit=300")
+        .then((payload) => {
+            const names = (payload?.tags || []).map((item) => item.name);
+            tagList.replaceChildren(
+                ...names.map((name) => {
+                    const option = element("option");
+                    option.value = name;
+                    return option;
+                }),
+            );
+        })
+        .catch(() => {});
     popover.append(metaBox, workflowBox, promptBox, dateRow, tagRow);
 
     const popoverActions = element("div", "waxa-assets-popover-actions");
@@ -1753,6 +1856,7 @@ async function openResults(options = {}) {
     backdrop.append(modal);
     document.body.append(backdrop);
 
+    const savedFilters = loadSavedFilters();
     const current = {
         backdrop,
         modal,
@@ -1761,20 +1865,22 @@ async function openResults(options = {}) {
         emptyEl,
         status,
         page: 1,
-        rating: options.rating ?? "all",
-        tag: options.tag || "",
-        q: options.q || "",
-        searchField: "name",
-        sort: "generated:desc",
-        source: "media",
-        folder: "",
-        folderRecursive: true,
-        mediaType: "all",
-        meta: false,
-        workflow: false,
-        prompt: false,
-        after: "",
-        before: "",
+        // Explicit values from context menus (rating/tag/q) win over the
+        // persisted session; everything else restores the last filter set.
+        rating: options.rating ?? savedFilters.rating ?? "all",
+        tag: options.tag || savedFilters.tag || "",
+        q: options.q || savedFilters.q || "",
+        searchField: savedFilters.searchField || "name",
+        sort: savedFilters.sort || "generated:desc",
+        source: savedFilters.source || "media",
+        folder: savedFilters.folder || "",
+        folderRecursive: savedFilters.folderRecursive !== false,
+        mediaType: savedFilters.mediaType || "all",
+        meta: Boolean(savedFilters.meta),
+        workflow: Boolean(savedFilters.workflow),
+        prompt: Boolean(savedFilters.prompt),
+        after: savedFilters.after || "",
+        before: savedFilters.before || "",
         items: [],
         total: 0,
         loading: false,
@@ -1795,6 +1901,25 @@ async function openResults(options = {}) {
             ? `${T.filterButton} · ${T.filterActive.replace("{n}", String(count))}`
             : T.filterButton;
         filterButton.classList.toggle("is-active", count > 0);
+    };
+
+    const persistFilters = () => {
+        saveSavedFilters({
+            q: current.q,
+            searchField: current.searchField,
+            sort: current.sort,
+            rating: current.rating,
+            source: current.source,
+            folder: current.folder,
+            folderRecursive: current.folderRecursive,
+            mediaType: current.mediaType,
+            meta: current.meta,
+            workflow: current.workflow,
+            prompt: current.prompt,
+            after: current.after,
+            before: current.before,
+            tag: current.tag,
+        });
     };
 
     const updatePager = () => {
@@ -2122,6 +2247,7 @@ async function openResults(options = {}) {
             if (payload?.total != null) current.total = Number(payload.total);
             renderResultCards(current);
             updatePager();
+            persistFilters();
             status.dataset.kind = "info";
             status.textContent =
                 T.count.replace("{n}", String(current.total)) +
@@ -2161,6 +2287,32 @@ async function openResults(options = {}) {
     backdrop.addEventListener("click", (event) => {
         if (event.target === backdrop) closeResults();
     });
+
+    // Restore persisted filter values into the controls. Programmatic value
+    // assignment does not fire "change", so the handlers (which reset folder
+    // state etc.) are not triggered; we sync the folder root explicitly.
+    searchField.value = current.searchField;
+    search.placeholder =
+        current.searchField === "tag" ? T.searchTagPlaceholder : T.searchPlaceholder;
+    search.value = current.q;
+    sortSelect.value = current.sort;
+    ratingSelect.value = current.rating;
+    sourceSelect.value = current.source;
+    typeSelect.value = current.mediaType;
+    metaBox.querySelector("input").checked = current.meta;
+    workflowBox.querySelector("input").checked = current.workflow;
+    promptBox.querySelector("input").checked = current.prompt;
+    afterInput.value = current.after;
+    beforeInput.value = current.before;
+    tagInput.value = current.tag;
+    if (["output", "input", "temp"].includes(current.source)) {
+        fs.root = current.source;
+        folderRootSelect.value = current.source;
+    }
+    fs.path = current.folder || "";
+    fs.includeSub = current.folderRecursive;
+    folderSubBox.querySelector("input").checked = current.folderRecursive;
+    paintFolderPath();
 
     updateFilterBadge();
     void current.fetchPage(1);

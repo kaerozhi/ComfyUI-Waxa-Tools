@@ -233,7 +233,7 @@
     min-height: 120px;
     padding: 10px 12px;
     border: 1px solid var(--border-color, #3c3c3c);
-    border-radius: 8px;
+    border-radius: 7px;
     background: var(--comfy-input-bg, #2a2a2a);
     color: inherit;
     font-family: inherit;
@@ -291,9 +291,11 @@
 
 .waxa-assets-toolbar.waxa-assets-toolbar-single {
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: thin;
 }
 
 .waxa-assets-toolbar-row {
@@ -309,7 +311,7 @@
     flex: 1 1 200px;
     padding: 0 10px;
     border: 1px solid var(--border-color, #3c3c3c);
-    border-radius: 8px;
+    border-radius: 7px;
     background: var(--comfy-input-bg, #2a2a2a);
     color: inherit;
     font-family: inherit;
@@ -318,15 +320,17 @@
 
 .waxa-assets-select {
     height: 30px;
-    flex: none;
+    flex: 0 1 auto;
+    max-width: 132px;
     padding: 0 8px;
     border: 1px solid var(--border-color, #3c3c3c);
-    border-radius: 8px;
+    border-radius: 7px;
     background: var(--comfy-input-bg, #2a2a2a);
     color: inherit;
     font-family: inherit;
     font-size: 12px;
     cursor: pointer;
+    text-overflow: ellipsis;
 }
 
 .waxa-assets-select:focus {
@@ -337,8 +341,8 @@
 .waxa-assets-chip {
     height: 30px;
     padding: 0 10px;
-    border: 1px solid var(--border-color, #3c3c3c);
-    border-radius: 8px;
+    border: 1px solid transparent;
+    border-radius: 7px;
     background: transparent;
     color: inherit;
     cursor: pointer;
@@ -755,6 +759,28 @@
     text-align: center;
 }
 
+.waxa-assets-unavailable {
+    width: min(440px, calc(100vw - 40px));
+    padding: 32px 28px;
+    text-align: center;
+}
+
+.waxa-assets-unavailable h2 {
+    margin: 0 0 10px;
+    font-size: 16px;
+}
+
+.waxa-assets-unavailable p {
+    margin: 0 0 20px;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 13px;
+    line-height: 1.7;
+}
+
+.waxa-assets-unavailable .waxa-assets-button {
+    min-width: 96px;
+}
+
 /* ---------- footer ---------- */
 
 .waxa-assets-footer {
@@ -772,8 +798,8 @@
 .waxa-assets-button {
     height: 32px;
     padding: 0 14px;
-    border: 1px solid var(--border-color, #3c3c3c);
-    border-radius: 8px;
+    border: 1px solid transparent;
+    border-radius: 7px;
     background: var(--comfy-input-bg, #2f2f2f);
     color: inherit;
     cursor: pointer;
@@ -804,7 +830,7 @@
    Relative white/black overlays keep the effect in light and dark themes. */
 .waxa-assets-chip,
 .waxa-assets-button:not(.primary) {
-    border-color: rgb(255 255 255 / 0.08);
+    border-color: transparent;
     background: rgb(255 255 255 / 0.09);
 }
 
@@ -866,44 +892,33 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    height: 32px;
+    height: 30px;
     margin: 0 3px;
-    padding: 0 14px;
-    border: 1px solid rgb(96 165 250 / 0.5);
-    border-radius: 999px;
-    background: linear-gradient(180deg, #3b82f6, #2563eb);
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: var(--p-primary-color, #5b9dff);
     color: #fff;
     cursor: pointer;
     font-family: inherit;
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 500;
     line-height: 1;
     white-space: nowrap;
-    box-shadow:
-        0 1px 2px rgb(0 0 0 / 0.35),
-        inset 0 1px 0 rgb(255 255 255 / 0.18);
-    transition:
-        background 0.15s ease,
-        box-shadow 0.15s ease,
-        transform 0.1s ease;
+    transition: filter 120ms ease;
 }
 
 .waxa-assets-launch:hover {
-    border-color: rgb(147 197 253 / 0.75);
-    background: linear-gradient(180deg, #4b8dfa, #2f6fe4);
-    color: #fff;
-    box-shadow:
-        0 2px 8px rgb(37 99 235 / 0.45),
-        inset 0 1px 0 rgb(255 255 255 / 0.22);
+    filter: brightness(1.1);
 }
 
 .waxa-assets-launch:active {
-    transform: translateY(1px);
+    filter: brightness(0.95);
 }
 
 .waxa-assets-launch:focus-visible {
-    outline: 2px solid #93c5fd;
-    outline-offset: 2px;
+    outline: 2px solid rgb(147 197 253 / 0.8);
+    outline-offset: 1px;
 }
 
 .waxa-assets-launch-icon {
@@ -1008,7 +1023,7 @@
     height: 30px;
     padding: 0 4px;
     border: 1px solid var(--border-color, #3c3c3c);
-    border-radius: 8px;
+    border-radius: 7px;
     background: var(--comfy-input-bg, #2a2a2a);
     color: inherit;
     font-family: inherit;
@@ -1223,20 +1238,22 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
 }
 
 .waxa-assets-searchgroup .waxa-assets-input {
-    width: 230px;
-    min-width: 150px;
-    flex: 0 1 230px;
+    width: 170px;
+    min-width: 110px;
+    flex: 1 1 150px;
 }
 
 .waxa-assets-filtergroup {
     display: flex;
     align-items: center;
     gap: 6px;
-    flex-wrap: wrap;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
     margin-left: auto;
 }
 
