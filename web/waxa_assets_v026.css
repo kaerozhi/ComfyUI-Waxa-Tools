@@ -1419,8 +1419,7 @@
 }
 
 /* The link inside the settings dialog may be a plain text link or a button. */
-.waxa-assets-settingsgroup .waxa-civitai-link {
-    padding: 0;
+.waxa-assets-settingsgroup .waxa-civitai-link {    padding: 0;
     border: 0;
     background: none;
     color: var(--waxa-accent, #4a9eff);
@@ -1428,6 +1427,20 @@
     text-align: left;
     text-decoration: underline;
     cursor: pointer;
+}
+
+/* Colour picker: a native swatch, kept the same height as a text input. */
+.waxa-assets-colorinput {
+    width: 84px;
+    height: 32px;
+    padding: 2px;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+.waxa-assets-colorinput:disabled {
+    opacity: 0.45;
+    cursor: default;
 }
 
 /* Rubber band for drag selection. */

@@ -13,7 +13,7 @@ NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS = collect()
 WEB_DIRECTORY = "./web"
 
 #: Read by ComfyUI Manager and the node list header.
-__version__ = "0.3.10"
+__version__ = "0.4.0"
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
 
@@ -51,3 +51,10 @@ try:
     from . import organize  # noqa: F401  (import registers the HTTP routes)
 except Exception as error:  # noqa: BLE001 - pack-level guard
     print(f"[waxa-tools] Organise routes unavailable: {error}")
+
+# Stitching selected images into one sheet. Needs Pillow, which ComfyUI already
+# ships; a missing font only costs the captions.
+try:
+    from . import montage  # noqa: F401  (import registers the HTTP routes)
+except Exception as error:  # noqa: BLE001 - pack-level guard
+    print(f"[waxa-tools] Montage routes unavailable: {error}")

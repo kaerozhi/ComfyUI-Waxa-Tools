@@ -39,6 +39,8 @@ DEFAULT_TEMPLATE = (
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 VIDEO_EXTENSIONS = (".mp4", ".webm", ".mov", ".mkv", ".m4v")
 MEDIA_EXTENSIONS = IMAGE_EXTENSIONS + VIDEO_EXTENSIONS
+# Folders this pack writes into; the organiser leaves them alone.
+OWN_OUTPUT_DIRS = ("waxa_montage", "waxa_stitch")
 TOKEN_RE = re.compile(r"<([^<>]+)>")
 # A sequence token is either zero-padded digits ("000"), an explicit width
 # with an optional "x" suffix ("000x"), or a bare "x" (width 1).
@@ -251,6 +253,20 @@ def _is_protected(path: str, protected: list[str]) -> bool:
     return False
 
 
+def _is_own_output(path: str) -> bool:
+    """Skip files this pack wrote itself (montage sheets, stitched videos).
+
+    They are already where they belong, and re-filing them under a template
+    would bury them one subfolder deeper on every pass.
+    """
+    root = os.path.abspath(_output_dir())
+    source = os.path.abspath(path)
+    for name in OWN_OUTPUT_DIRS:
+        if _inside(os.path.join(root, name), source):
+            return True
+    return False
+
+
 def _inside(root: str, path: str) -> bool:
     try:
         return os.path.commonpath([root, path]) == root
@@ -272,6 +288,8 @@ def _plan(path: str, config: dict[str, Any]) -> dict[str, Any] | None:
         return {"skip": "not_image"}
     if _is_protected(source, config.get("protected") or []):
         return {"skip": "protected"}
+    if _is_own_output(source):
+        return {"skip": "own_output"}
     meta = _read_file_meta(source)
     mtime = datetime.fromtimestamp(os.path.getmtime(source))
     relative, seq_width = _render(config["template"], meta, mtime)

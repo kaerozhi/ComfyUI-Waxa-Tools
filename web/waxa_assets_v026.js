@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.3.10";
+const PLUGIN_VERSION = "0.4.0";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -38,6 +38,9 @@ const RATING_META = "waxa_rating";
 // post does not have to be re-typed for every asset.
 const TITLE_META = "waxa_title";
 const DESCRIPTION_META = "waxa_description";
+// Nine cells is the ceiling: beyond that a feed thumbnail is unreadable, and
+// 3x3 is the shape people already know from WeChat.
+const MONTAGE_MAX = 9;
 const UUID_RE =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -239,6 +242,27 @@ const STRINGS = {
         batchDeleteConfirm:
             "删除选中的 {n} 个资产及其磁盘文件？文件会被永久删除，无法撤销。",
         batchClear: "取消选择",
+        montage: "拼接成一张图",
+        montageTitle: "拼接成一张图",
+        montageSubtitle: "已选 {n} 张，按列表顺序排列。",
+        montageLayout: "布局",
+        montageAuto: "自动",
+        montageRows: "指定行数",
+        montageCols: "指定列数",
+        montageCount: "行数 / 列数",
+        montageCountHint: "自动时行列按图片数量取最接近的正方形。",
+        montageGap: "间隙（像素）",
+        montageBackground: "背景色",
+        montageTransparent: "透明背景（PNG）",
+        montageFit: "单元格填充",
+        montageFitContain: "完整显示，不裁切",
+        montageFitCover: "填满，裁掉多余",
+        montageTitles: "每格显示资产标题",
+        montageMainTitle: "主标题",
+        montageMainTitlePlaceholder: "留空则不显示",
+        montageBuild: "生成",
+        montageWorking: "正在拼接…",
+        montageDone: "拼接完成",
         batchWorking: "处理中 {done}/{total}",
         batchDone: "已处理 {n} 个资产",
         batchPartly: "完成，{n} 个失败",
@@ -455,6 +479,27 @@ const STRINGS = {
         batchDeleteConfirm:
             "Delete {n} assets and their files? The files are gone for good.",
         batchClear: "Clear selection",
+        montage: "Stitch into one image",
+        montageTitle: "Stitch into one image",
+        montageSubtitle: "{n} selected, laid out in list order.",
+        montageLayout: "Layout",
+        montageAuto: "Auto",
+        montageRows: "Fixed rows",
+        montageCols: "Fixed columns",
+        montageCount: "Rows / columns",
+        montageCountHint: "Auto picks the squarest grid for the count.",
+        montageGap: "Gap (px)",
+        montageBackground: "Background",
+        montageTransparent: "Transparent background (PNG)",
+        montageFit: "Cell fit",
+        montageFitContain: "Show whole image, no crop",
+        montageFitCover: "Fill the cell, crop the overflow",
+        montageTitles: "Asset title under each cell",
+        montageMainTitle: "Main title",
+        montageMainTitlePlaceholder: "Leave blank to skip",
+        montageBuild: "Build",
+        montageWorking: "Stitching…",
+        montageDone: "Sheet built",
         batchWorking: "Working {done}/{total}",
         batchDone: "Handled {n} assets",
         batchPartly: "Done, {n} failed",
@@ -1973,6 +2018,8 @@ function paintSelection(current) {
             String(current.selected.size),
         );
     }
+    // Stitching only makes sense for a handful of images.
+    if (current.batchMontage) current.batchMontage.hidden = !canMontage(current);
 }
 
 /** Toggle one tile; Shift extends from the last clicked tile. */
@@ -3268,6 +3315,10 @@ async function openResults(options = {}) {
         );
         void uploadToPiclist(picked);
     });
+    const batchMontage = element("button", "waxa-assets-chip", T.montage);
+    batchMontage.type = "button";
+    batchMontage.hidden = true;
+    batchMontage.addEventListener("click", () => void openMontageDialog(current));
     const batchRemove = element("button", "waxa-assets-chip", T.batchRemove);
     batchRemove.type = "button";
     batchRemove.addEventListener("click", () => void batchDelete(current, false));
@@ -3292,6 +3343,7 @@ async function openResults(options = {}) {
         batchCount,
         batchRating,
         batchTagGroup,
+        batchMontage,
         batchUpload,
         batchRemove,
         batchDeleteButton,
@@ -3334,6 +3386,7 @@ async function openResults(options = {}) {
         anchorIndex: null,
         batchBar,
         batchCount,
+        batchMontage,
         fetchPage: null,
         refreshStats,
         reload: null,
@@ -3865,23 +3918,186 @@ function organizeRequest(path, payload) {
 }
 
 /**
- * Moving a file leaves its asset row pointing at the old path. Ask ComfyUI's
- * seeder to re-scan the output root, but not more than once every ten minutes:
- * a scan of a 60k-file library is cheap yet not something to run every batch.
+ * Stitching selection. The sheet follows the order on screen, not the order the
+ * ticks were made in: the grid is what the eye already sees.
  */
-async function reseedOutput() {
-    const now = Date.now();
-    if (now - (state.lastSeed || 0) < 10 * 60 * 1000) return;
-    state.lastSeed = now;
-    try {
-        await apiJson("/assets/seed", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ roots: ["output"] }),
-        });
-    } catch (error) {
-        console.info("[waxa-assets] reseed skipped:", error.message);
-    }
+function montageChoices() {
+    return [
+        ["auto", T.montageAuto],
+        ["rows", T.montageRows],
+        ["cols", T.montageCols],
+    ];
+}
+
+function canMontage(current) {
+    if (!current || !current.selected.size) return false;
+    if (current.selected.size < 2 || current.selected.size > MONTAGE_MAX) return false;
+    return current.items
+        .filter((asset) => current.selected.has(asset.id))
+        .every((asset) => asset.kind === "image");
+}
+
+function closeMontageDialog() {
+    if (!state.montageDialog) return;
+    state.montageDialog.backdrop.remove();
+    state.montageDialog = null;
+}
+
+async function openMontageDialog(current) {
+    const picked = current.items.filter((asset) => current.selected.has(asset.id));
+    if (picked.length < 2) return;
+    closeMontageDialog();
+    closeTagDialog();
+
+    const backdrop = element("div", "waxa-assets-backdrop");
+    const modal = element("div", "waxa-assets-modal waxa-assets-small");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+
+    const header = element("header", "waxa-assets-header");
+    const heading = element("div", "waxa-assets-heading");
+    heading.append(
+        element("span", "waxa-assets-kicker", `Waxa · v${PLUGIN_VERSION}`),
+        element("h2", "", T.montageTitle),
+        element(
+            "p",
+            "waxa-assets-subtitle",
+            T.montageSubtitle.replace("{n}", String(picked.length)),
+        ),
+    );
+    const close = element("button", "waxa-assets-close", "×");
+    close.type = "button";
+    close.setAttribute("aria-label", T.close);
+    close.addEventListener("click", closeMontageDialog);
+    header.append(heading, close);
+
+    const body = element("div", "waxa-assets-body waxa-assets-organize");
+    const status = element("div", "waxa-assets-status");
+    const footer = element("footer", "waxa-assets-footer");
+
+    const say = (kind, text) => {
+        status.dataset.kind = kind;
+        status.textContent = text;
+    };
+
+    let mode = "auto";
+    const modeSelect = buildSelect(montageChoices(), "auto", (value) => {
+        mode = value || "auto";
+        countInput.disabled = mode === "auto";
+    });
+    const countInput = element("input", "waxa-assets-input waxa-assets-ageinput");
+    countInput.type = "number";
+    countInput.min = "1";
+    countInput.max = String(MONTAGE_MAX);
+    countInput.value = "2";
+    countInput.disabled = true;
+
+    const gapInput = element("input", "waxa-assets-input waxa-assets-ageinput");
+    gapInput.type = "number";
+    gapInput.min = "0";
+    gapInput.max = "200";
+    gapInput.value = "0";
+
+    const colorInput = element("input", "waxa-assets-input");
+    colorInput.type = "color";
+    colorInput.value = "#ffffff";
+    colorInput.className = "waxa-assets-colorinput";
+
+    let transparent = false;
+    const transparentBox = checkboxRow(T.montageTransparent, false, (value) => {
+        transparent = value;
+        colorInput.disabled = value;
+    });
+
+    let fit = "contain";
+    const fitSelect = buildSelect(
+        [
+            ["contain", T.montageFitContain],
+            ["cover", T.montageFitCover],
+        ],
+        "contain",
+        (value) => {
+            fit = value === "cover" ? "cover" : "contain";
+        },
+    );
+
+    let titles = false;
+    const titlesBox = checkboxRow(T.montageTitles, false, (value) => {
+        titles = value;
+    });
+    const mainTitle = element("input", "waxa-assets-input");
+    mainTitle.placeholder = T.montageMainTitlePlaceholder;
+    mainTitle.maxLength = 80;
+
+    body.append(
+        editorField(T.montageLayout, modeSelect),
+        editorField(T.montageCount, countInput, T.montageCountHint),
+        editorField(T.montageGap, gapInput),
+        editorField(T.montageBackground, colorInput),
+        transparentBox,
+        editorField(T.montageFit, fitSelect),
+        titlesBox,
+        editorField(T.montageMainTitle, mainTitle),
+        status,
+    );
+
+    const cancel = element("button", "waxa-assets-button", T.cancel);
+    cancel.type = "button";
+    cancel.addEventListener("click", closeMontageDialog);
+    const build = element("button", "waxa-assets-button primary", T.montageBuild);
+    build.type = "button";
+    footer.append(cancel, build);
+
+    modal.append(header, body, footer);
+    backdrop.append(modal);
+    document.body.append(backdrop);
+    state.montageDialog = { backdrop, modal };
+
+    backdrop.addEventListener("click", (event) => {
+        if (event.target === backdrop) closeMontageDialog();
+    });
+
+    build.addEventListener("click", async () => {
+        if (build.disabled) return;
+        build.disabled = true;
+        build.textContent = T.montageWorking;
+        say("info", T.montageWorking);
+        try {
+            const count = Math.max(1, Number(countInput.value) || 2);
+            const result = await apiJson("/waxa/montage", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    ids: picked.map((asset) => asset.id),
+                    layout: {
+                        mode,
+                        rows: mode === "rows" ? count : 0,
+                        cols: mode === "cols" ? count : 0,
+                    },
+                    gap: Math.max(0, Number(gapInput.value) || 0),
+                    background: colorInput.value || "#ffffff",
+                    transparent,
+                    fit,
+                    titles,
+                    main_title: mainTitle.value.trim(),
+                }),
+            });
+            const size = `${result.width} × ${result.height}`;
+            toast("success", T.montageDone, `${result.filename} · ${size}`);
+            if (result.notes?.length) {
+                console.info("[waxa-assets] montage notes:", result.notes);
+            }
+            closeMontageDialog();
+            // The sheet is registered as an asset, so the totals move.
+            void current?.refreshStats?.();
+            void current?.reload?.();
+        } catch (error) {
+            say("error", error.message || String(error));
+        } finally {
+            build.disabled = false;
+            build.textContent = T.montageBuild;
+        }
+    });
 }
 
 function renderOrganizeResult(status, result) {
@@ -4047,7 +4263,6 @@ async function openOrganizeDialog() {
                 limit: 50,
             });
             renderOrganizeResult(status, result);
-            if (result.moved > 0) void reseedOutput();
             if (state.results) void state.results.reload(true);
         }),
     );
@@ -4202,6 +4417,7 @@ function installHooks() {
     document.addEventListener("keydown", (event) => {
         if (event.key !== "Escape") return;
         if (state.cardMenu) closeCardMenu();
+        else if (state.montageDialog) closeMontageDialog();
         else if (state.tagDialog) closeTagDialog();
         else if (state.organizeDialog) closeOrganizeDialog();
         else if (state.results) closeResults();
