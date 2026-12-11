@@ -1276,6 +1276,47 @@ async def asset_folders(request: web.Request) -> web.Response:
     return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
 
+STANDALONE_PAGE = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waxa 资产管理器</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235b9dff' stroke-width='1.6' stroke-linejoin='round'%3E%3Crect x='1.5' y='1.5' width='5.4' height='5.4' rx='1.2'/%3E%3Crect x='9.1' y='1.5' width='5.4' height='5.4' rx='1.2'/%3E%3Crect x='1.5' y='9.1' width='5.4' height='5.4' rx='1.2'/%3E%3Crect x='9.1' y='9.1' width='5.4' height='5.4' rx='1.2'/%3E%3C/svg%3E">
+<style>
+    html, body { height: 100%; }
+    body {
+        margin: 0;
+        background: #1b1b1b;
+        color: #e8e8e8;
+        font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+</style>
+</head>
+<body>
+<script type="module" src="/waxa/static/waxa_assets_standalone.js"></script>
+</body>
+</html>
+"""
+
+
+async def assets_page(request: web.Request) -> web.Response:
+    """Serve the asset manager as a page of its own.
+
+    Refreshing this URL only reloads this document, not ComfyUI's single page
+    app, which is the difference between a sub-second reload and a full boot.
+    """
+    return web.Response(
+        text=STANDALONE_PAGE,
+        content_type="text/html",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _web_directory() -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+
+
 def register_routes() -> None:
     global _ROUTES_REGISTERED
     if _ROUTES_REGISTERED or os.environ.get("WAXA_DISABLE_ROUTES") == "1":
@@ -1291,6 +1332,15 @@ def register_routes() -> None:
     routes = getattr(instance, "routes", None)
     if routes is None:
         return
+    routes.get("/waxa/assets")(assets_page)
+    # The page pulls its module and stylesheet from here instead of the
+    # /extensions mount, so it can be loaded outside ComfyUI's app shell.
+    web_dir = _web_directory()
+    if os.path.isdir(web_dir):
+        try:
+            routes.static("/waxa/static", web_dir)
+        except Exception as error:  # noqa: BLE001 - route already mounted
+            print(f"[waxa-tools] /waxa/static not mounted: {error}")
     routes.get("/waxa/assets/query")(query_assets)
     routes.post("/waxa/assets/index")(index_start)
     routes.get("/waxa/assets/index/status")(index_status)

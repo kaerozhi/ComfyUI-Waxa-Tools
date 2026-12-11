@@ -1,8 +1,27 @@
-import { app } from "../../scripts/app.js";
-import { api } from "../../scripts/api.js";
+// This module has two hosts: ComfyUI's extension loader and the standalone
+// page at /waxa/assets, which imports it without the app shell so a refresh
+// stays cheap. The imports are therefore conditional, and ``api`` below is a
+// thin adapter that falls back to plain fetch when ComfyUI is not around.
+const STANDALONE = window.__WAXA_STANDALONE__ === true;
+
+let app = null;
+let comfyApi = null;
+if (!STANDALONE) {
+    ({ app } = await import("../../scripts/app.js"));
+    ({ api: comfyApi } = await import("../../scripts/api.js"));
+}
+
+const api = {
+    fetchApi: (path, options) =>
+        comfyApi?.fetchApi
+            ? comfyApi.fetchApi(path, options)
+            : window.fetch(`/api${path}`, options),
+    apiURL: (path) =>
+        comfyApi?.apiURL ? comfyApi.apiURL(path) : `/api${path}`,
+};
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.3.2";
+const PLUGIN_VERSION = "0.3.3";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -19,7 +38,7 @@ const STRINGS = {
         apply: "筛选",
         tagPlaceholder: "标签，例如 portrait",
         resultsTitle: "Waxa 资产管理器",
-        moreFilters: "排序 / 筛选",
+        moreFilters: "排序和筛选",
         compactFilters: "筛选面板",
         resultsHint: "按评分、标签、元数据与工作流检索全库，可按时间 / 名称 / 评分排序",
         loading: "加载中…",
@@ -168,7 +187,7 @@ const STRINGS = {
         apply: "Filter",
         tagPlaceholder: "Tag, e.g. portrait",
         resultsTitle: "Waxa Assets Manager",
-        moreFilters: "Sort / filter",
+        moreFilters: "Sort & filter",
         compactFilters: "Filter panel",
         resultsHint:
             "Search the full library by rating, tags, metadata and workflow; sort by time, name or rating",
@@ -387,7 +406,7 @@ function toast(kind, title, description) {
         `Waxa assets: ${title}${description ? ` — ${description}` : ""}`,
     );
     try {
-        const store = app.extensionManager?.toast;
+        const store = app?.extensionManager?.toast;
         if (typeof store?.add === "function") {
             store.add({
                 severity: kind === "warning" ? "warn" : kind,
@@ -1023,8 +1042,8 @@ function formatDuration(seconds) {
         : `${minutes}:${pad(secs)}`;
 }
 
-// Last-used filter state, persisted across sessions. Only the query fields
-// are stored; the current page and the folder tree's expansion are not.
+// Last-used filter state, persisted across sessions: the query fields plus the
+// page you were on. The folder tree's expansion state is not stored.
 const FILTER_STORAGE_KEY = "waxa-assets-filters-v1";
 
 function loadSavedFilters() {
@@ -1490,7 +1509,7 @@ async function loadPendingWorkflow() {
     // This runs from the extension's setup hook, which may still be ahead of the
     // graph; poll briefly instead of failing on the first frame.
     for (let attempt = 0; attempt < 60; attempt += 1) {
-        if (typeof app.handleFile === "function" && app.graph) break;
+        if (typeof app?.handleFile === "function" && app.graph) break;
         await sleep(500);
     }
     try {
@@ -1499,7 +1518,7 @@ async function loadPendingWorkflow() {
         const blob = await response.blob();
         const asset = await apiJson(`/assets/${encodeURIComponent(assetId)}`);
         const filename = asset?.name || "workflow.png";
-        if (typeof app.handleFile !== "function") {
+        if (typeof app?.handleFile !== "function") {
             throw new Error(T.menuNoWorkflow);
         }
         await app.handleFile(new File([blob], filename, {
@@ -1591,6 +1610,62 @@ function openCardMenu(event, current, index, tile) {
 
 // ----------------------------------------------------------------------- tiles
 
+const MASONRY_MIN_COLUMN = 220;
+const MASONRY_GAP = 12;
+
+/**
+ * Row-major masonry.
+ *
+ * CSS columns fill top-to-bottom inside each column, so the newest asset sat at
+ * the top of the first column and the "first row" was actually the first item
+ * of every column. Placing each tile into the shortest column instead makes the
+ * visual order left-to-right, then down: the first row is the newest page of
+ * results, which is what the grid is supposed to mean.
+ */
+function layoutMasonry(current) {
+    const grid = current?.grid;
+    if (!grid || grid.hidden) return;
+    const tiles = [...grid.children];
+    if (!tiles.length) {
+        grid.style.height = "";
+        return;
+    }
+    const width = grid.clientWidth;
+    if (!width) return;
+    const columns = Math.max(
+        1,
+        Math.floor((width + MASONRY_GAP) / (MASONRY_MIN_COLUMN + MASONRY_GAP)),
+    );
+    const columnWidth = (width - MASONRY_GAP * (columns - 1)) / columns;
+    for (const tile of tiles) {
+        tile.style.width = `${columnWidth}px`;
+    }
+    // Widths are set for every tile before any height is read, so each pass
+    // costs one layout instead of one per tile.
+    const heights = new Array(columns).fill(0);
+    for (const tile of tiles) {
+        const height = tile.offsetHeight;
+        let column = 0;
+        for (let index = 1; index < columns; index += 1) {
+            if (heights[index] < heights[column] - 0.5) column = index;
+        }
+        tile.style.transform = `translate(${column * (columnWidth + MASONRY_GAP)}px, ${
+            heights[column]
+        }px)`;
+        heights[column] += height + MASONRY_GAP;
+    }
+    grid.style.height = `${Math.max(...heights) - MASONRY_GAP}px`;
+}
+
+/** Coalesce layout requests: lazy images finish in bursts. */
+function scheduleMasonry(current) {
+    if (!current || current.masonryFrame) return;
+    current.masonryFrame = requestAnimationFrame(() => {
+        current.masonryFrame = 0;
+        layoutMasonry(current);
+    });
+}
+
 function buildTile(asset, index, current) {
     const tile = element("article", "waxa-assets-tile");
     tile.dataset.assetId = asset.id;
@@ -1619,6 +1694,7 @@ function buildTile(asset, index, current) {
                 parts.push(`${video.videoWidth}×${video.videoHeight}`);
             }
             metaLine.textContent = parts.filter(Boolean).join(" · ");
+            scheduleMasonry(current);
         });
     } else if (asset.kind === "audio") {
         const box = element("div", "waxa-assets-audio");
@@ -1631,6 +1707,10 @@ function buildTile(asset, index, current) {
         image.src = url;
         image.alt = asset.name || "";
         image.decoding = "async";
+        // The tile's height is unknown until the picture decodes; re-flow the
+        // masonry as they arrive so later rows stay packed.
+        image.addEventListener("load", () => scheduleMasonry(current));
+        image.addEventListener("error", () => scheduleMasonry(current));
         media.append(image);
     }
     media.addEventListener("click", () => openLightbox(current, index));
@@ -1682,6 +1762,7 @@ function renderResultCards(current) {
     current.items.forEach((asset, index) => {
         current.grid.append(buildTile(asset, index, current));
     });
+    scheduleMasonry(current);
 }
 
 // ----------------------------------------------------------------------- dialog
@@ -1721,7 +1802,8 @@ async function openResults(options = {}) {
     close.addEventListener("click", closeResults);
     const headerActions = element("div", "waxa-assets-header-actions");
     if (standalone) {
-        headerActions.append(close);
+        // On its own page there is nothing to close back to.
+        if (!STANDALONE) headerActions.append(close);
     } else {
         const popout = element("button", "waxa-assets-close", "⤢");
         popout.type = "button";
@@ -1885,21 +1967,18 @@ async function openResults(options = {}) {
     );
     toolbar.append(searchGroup, filterGroup);
 
-    // Narrow windows: the four selects plus the action chips cannot fit on one
-    // row, and squeezing them made the groups overlap. Below the threshold the
-    // sort/filter controls move into a dropdown panel, one labelled row each.
+    // Narrow windows: the search field keeps the left side while the right side
+    // becomes "sort & filter | refresh | organize / folders". Everything that
+    // narrows the query (sort, rating, scope, type, metadata, dates, tags) goes
+    // into that one panel, one labelled row each; refresh, organize and folders
+    // stay on the toolbar because they are actions, not filters.
     const compactWrap = element("div", "waxa-assets-compactwrap");
     const compactButton = element("button", "waxa-assets-chip", T.moreFilters);
     compactButton.type = "button";
     compactButton.setAttribute("aria-expanded", "false");
-    const compactPanel = element(
-        "div",
-        "waxa-assets-compactpanel",
-    );
+    const compactPanel = element("div", "waxa-assets-compactpanel");
     compactPanel.hidden = true;
     compactWrap.append(compactButton, compactPanel);
-    const toolbarActions = element("div", "waxa-assets-compact-actions");
-    toolbarActions.append(refresh, organizeButton, folderButton);
     toolbar.append(compactWrap);
 
     const WIDE_ORDER = [
@@ -1918,7 +1997,6 @@ async function openResults(options = {}) {
         [T.labelRating, () => ratingSelect],
         [T.labelSource, () => sourceSelect],
         [T.labelType, () => typeSelect],
-        ["", () => toolbarActions],
     ];
 
     let compactMode = false;
@@ -1929,21 +2007,28 @@ async function openResults(options = {}) {
         compactWrap.hidden = !compact;
         filterGroup.hidden = compact;
         if (compact) {
+            // Chips first so the panel's DOM order matches the visual order.
+            compactWrap.replaceChildren(compactButton);
+            compactWrap.append(refresh, toolbarDivider, organizeButton, folderButton);
             compactPanel.replaceChildren();
             for (const [label, node] of COMPACT_ROWS) {
                 const row = element("div", "waxa-assets-compact-row");
-                if (label) {
-                    row.append(element("span", "waxa-assets-compact-label", label));
-                }
+                row.append(element("span", "waxa-assets-compact-label", label));
                 row.append(node());
                 compactPanel.append(row);
             }
-            // The filter popover is taller than the panel's scroll box, so the
-            // chip stays in the toolbar and only the selects move inside.
-            toolbar.insertBefore(filterWrap, compactWrap);
+            // The advanced filters are the same widget as the wide popover,
+            // re-hosted here instead of duplicated.
+            compactPanel.append(popover);
+            popover.hidden = false;
+            filterWrap.hidden = true;
+            compactWrap.append(compactPanel);
         } else {
             compactPanel.hidden = true;
-            compactPanel.replaceChildren();
+            compactWrap.replaceChildren(compactButton, compactPanel);
+            filterWrap.append(popover);
+            popover.hidden = true;
+            filterWrap.hidden = false;
             for (const node of WIDE_ORDER) filterGroup.append(node);
         }
     };
@@ -2005,7 +2090,7 @@ async function openResults(options = {}) {
         scroll,
         emptyEl,
         status,
-        page: 1,
+        page: Math.max(1, Math.floor(Number(savedFilters.page) || 1)),
         // Explicit values from context menus (rating/tag/q) win over the
         // persisted session; everything else restores the last filter set.
         rating: options.rating ?? savedFilters.rating ?? "all",
@@ -2032,6 +2117,11 @@ async function openResults(options = {}) {
     state.results = current;
     current.compact = compactMode;
     setCompactToolbar(toolbar.clientWidth < TOOLBAR_WIDE_MIN);
+
+    // Column count follows the grid's own width: the folder sidebar and the
+    // window both change it without a page-level media query noticing.
+    const gridObserver = new ResizeObserver(() => scheduleMasonry(current));
+    gridObserver.observe(grid);
 
     const updateFilterBadge = () => {
         let count = 0;
@@ -2062,6 +2152,7 @@ async function openResults(options = {}) {
             after: current.after,
             before: current.before,
             tag: current.tag,
+            page: current.page,
         });
     };
 
@@ -2086,7 +2177,15 @@ async function openResults(options = {}) {
         current.tag = tagInput.value.trim();
         current.after = afterInput.value || "";
         current.before = beforeInput.value || "";
-        popover.hidden = true;
+        // In compact mode the popover *is* the panel's body, so hiding it would
+        // blank the panel; close the panel instead.
+        if (compactMode) {
+            compactPanel.hidden = true;
+            compactButton.classList.remove("is-active");
+            compactButton.setAttribute("aria-expanded", "false");
+        } else {
+            popover.hidden = true;
+        }
         updateFilterBadge();
         void current.fetchPage(1);
     };
@@ -2132,7 +2231,7 @@ async function openResults(options = {}) {
     pageInput.addEventListener("change", () => goToPage(pageInput.value));
 
     const onDocDown = (event) => {
-        if (!popover.hidden && !filterWrap.contains(event.target)) {
+        if (!compactMode && !popover.hidden && !filterWrap.contains(event.target)) {
             popover.hidden = true;
         }
         if (!compactPanel.hidden && !compactWrap.contains(event.target)) {
@@ -2148,6 +2247,8 @@ async function openResults(options = {}) {
     current.cleanup = () => {
         document.removeEventListener("pointerdown", onDocDown, true);
         resizeObserver.disconnect();
+        gridObserver.disconnect();
+        if (current.masonryFrame) cancelAnimationFrame(current.masonryFrame);
         closeCardMenu();
     };
 
@@ -2394,6 +2495,12 @@ async function openResults(options = {}) {
             if (token !== current.token) return;
             current.items = payload?.assets || [];
             if (payload?.total != null) current.total = Number(payload.total);
+            // A restored page can point past the end after deletions; step back
+            // to the last real page instead of showing an empty grid.
+            const pages = Math.max(1, Math.ceil((current.total || 0) / PAGE_SIZE));
+            if (!current.items.length && page > pages) {
+                return void current.fetchPage(pages);
+            }
             renderResultCards(current);
             updatePager();
             persistFilters();
@@ -2425,7 +2532,7 @@ async function openResults(options = {}) {
             closeCardMenu();
             return;
         }
-        if (!popover.hidden) {
+        if (!compactMode && !popover.hidden) {
             popover.hidden = true;
             return;
         }
@@ -2435,12 +2542,17 @@ async function openResults(options = {}) {
             compactButton.setAttribute("aria-expanded", "false");
             return;
         }
+        // The dedicated page has nowhere to go back to; closing the dialog
+        // would leave an empty document.
+        if (standalone && STANDALONE) return;
         event.stopPropagation();
         closeResults();
     };
     modal.addEventListener("keydown", onKeyDown);
     backdrop.addEventListener("click", (event) => {
-        if (event.target === backdrop) closeResults();
+        if (event.target !== backdrop) return;
+        if (standalone && STANDALONE) return;
+        closeResults();
     });
 
     // Restore persisted filter values into the controls. Programmatic value
@@ -2470,7 +2582,9 @@ async function openResults(options = {}) {
     paintFolderPath();
 
     updateFilterBadge();
-    void current.fetchPage(1);
+    // Resume where the last session stopped; the page number is clamped by the
+    // fetch itself if the library shrank in the meantime.
+    void current.fetchPage(current.page);
 }
 
 function closeOrganizeDialog() {
@@ -2722,24 +2836,33 @@ function applyStandaloneShell() {
     }
     icon.href = href;
     sessionStorage.setItem("waxa-standalone", "1");
-    // Keep ?waxa=assets in the address bar so a refresh reopens this view even
-    // if the SPA router stripped it a moment earlier.
+    // The dedicated page keeps its own address; only the in-ComfyUI view needs
+    // the query string pinned so a refresh reopens it after the router strips it.
+    if (new URLSearchParams(window.location.search).get("waxa") === "assets") {
+        return;
+    }
+    if (window.location.pathname.replace(/\/+$/, "").endsWith("/waxa/assets")) {
+        return;
+    }
     try {
         const url = new URL(window.location.href);
-        if (url.searchParams.get("waxa") !== "assets") {
-            url.searchParams.set("waxa", "assets");
-            history.replaceState(history.state, "", url);
-        }
+        url.searchParams.set("waxa", "assets");
+        history.replaceState(history.state, "", url);
     } catch {
         // History API unavailable: the window name still covers refresh.
     }
 }
 
+/** Where the asset manager lives when it is not a dialog inside ComfyUI. */
+function standalonePageUrl() {
+    if (STANDALONE) return window.location.href;
+    return `${window.location.origin}/waxa/assets`;
+}
+
 function openStandaloneWindow() {
-    const url = `${window.location.pathname}?waxa=assets`;
-    // No size/feature string: that produced a chrome-less popup with only an
-    // address bar. A plain window.open gives a normal browser tab.
-    const win = window.open(url, STANDALONE_WINDOW_NAME);
+    // A real page on the same origin: it paints in well under a second and a
+    // refresh reloads only this view, never ComfyUI's single page app.
+    const win = window.open(standalonePageUrl(), "_blank");
     if (!win) {
         // Popup blocked: fall back to the in-page view instead of doing nothing.
         toast("warning", T.popout, T.popoutBlocked);
@@ -2848,32 +2971,50 @@ function installHooks() {
     });
 }
 
-app.registerExtension({
-    name: EXTENSION_NAME,
-    async setup() {
-        console.info(`[waxa-assets] v${PLUGIN_VERSION} loaded`);
-        const stylesheet = document.createElement("link");
-        stylesheet.rel = "stylesheet";
-        stylesheet.href = new URL("./waxa_assets_v025.css", import.meta.url).href;
-        document.head.append(stylesheet);
-        installHooks();
-        const enabled = await checkAssets();
-        void loadPendingWorkflow();
-        const standalone = standaloneRequested();
-        if (standalone) {
-            applyStandaloneShell();
-            // The SPA router may rewrite the address right after boot; re-apply
-            // once the dust settles so a refresh keeps opening this view.
-            window.setTimeout(applyStandaloneShell, 800);
-        }
-        if (enabled) {
-            scheduleScan();
-            void watchFirstScan();
-            // A named tab or /?waxa=assets turns the page into the dedicated
-            // asset manager; refresh keeps both.
-            if (standalone) void openResults({ standalone: true });
-        } else if (standalone) {
-            showAssetsUnavailable();
-        }
-    },
-});
+/** Boot the asset manager as a page of its own (served at /waxa/assets). */
+export async function bootStandalone() {
+    console.info(`[waxa-assets] v${PLUGIN_VERSION} standalone`);
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    stylesheet.href = new URL("./waxa_assets_v025.css", import.meta.url).href;
+    document.head.append(stylesheet);
+    applyStandaloneShell();
+    const enabled = await checkAssets();
+    if (!enabled) {
+        showAssetsUnavailable();
+        return;
+    }
+    void openResults({ standalone: true });
+}
+
+if (app) {
+    app.registerExtension({
+        name: EXTENSION_NAME,
+        async setup() {
+            console.info(`[waxa-assets] v${PLUGIN_VERSION} loaded`);
+            const stylesheet = document.createElement("link");
+            stylesheet.rel = "stylesheet";
+            stylesheet.href = new URL("./waxa_assets_v025.css", import.meta.url).href;
+            document.head.append(stylesheet);
+            installHooks();
+            const enabled = await checkAssets();
+            void loadPendingWorkflow();
+            const standalone = standaloneRequested();
+            if (standalone) {
+                applyStandaloneShell();
+                // The SPA router may rewrite the address right after boot; re-apply
+                // once the dust settles so a refresh keeps opening this view.
+                window.setTimeout(applyStandaloneShell, 800);
+            }
+            if (enabled) {
+                scheduleScan();
+                void watchFirstScan();
+                // A named tab or /?waxa=assets turns the page into the dedicated
+                // asset manager; refresh keeps both.
+                if (standalone) void openResults({ standalone: true });
+            } else if (standalone) {
+                showAssetsUnavailable();
+            }
+        },
+    });
+}

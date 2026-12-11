@@ -1,10 +1,28 @@
-import { app } from "../../scripts/app.js";
-import { api } from "../../scripts/api.js";
+// Loaded both by ComfyUI and by the standalone manager page at /waxa/assets,
+// where the app shell is absent: imports stay conditional and ``api`` falls
+// back to plain fetch.
+const STANDALONE = window.__WAXA_STANDALONE__ === true;
+
+let app = null;
+let comfyApi = null;
+if (!STANDALONE) {
+    ({ app } = await import("../../scripts/app.js"));
+    ({ api: comfyApi } = await import("../../scripts/api.js"));
+}
+
+const api = {
+    fetchApi: (path, options) =>
+        comfyApi?.fetchApi
+            ? comfyApi.fetchApi(path, options)
+            : window.fetch(`/api${path}`, options),
+    apiURL: (path) =>
+        comfyApi?.apiURL ? comfyApi.apiURL(path) : `/api${path}`,
+};
 
 const EXTENSION_NAME = "Waxa.CivitaiPublish";
 const API_BASE = "/waxa/civitai";
 const MENU_MARK = "waxaCivitai";
-const PLUGIN_VERSION = "0.3.2";
+const PLUGIN_VERSION = "0.3.3";
 
 const STRINGS = {
     zh: {
@@ -190,7 +208,7 @@ function toast(kind, title, description) {
         `Civitai: ${title}${description ? ` — ${description}` : ""}`,
     );
     try {
-        const store = app.extensionManager?.toast;
+        const store = app?.extensionManager?.toast;
         if (typeof store?.add === "function") {
             store.add({
                 severity: kind === "warning" ? "warn" : kind,
@@ -1219,14 +1237,16 @@ window.waxaCivitai = {
     },
 };
 
-app.registerExtension({
-    name: EXTENSION_NAME,
-    async setup() {
-        console.info(`[waxa] Civitai publish extension v${PLUGIN_VERSION} loaded`);
-        const stylesheet = document.createElement("link");
-        stylesheet.rel = "stylesheet";
-        stylesheet.href = new URL("./civitai_v025.css", import.meta.url).href;
-        document.head.append(stylesheet);
-        installMenuHooks();
-    },
-});
+if (app) {
+    app.registerExtension({
+        name: EXTENSION_NAME,
+        async setup() {
+            console.info(`[waxa] Civitai publish extension v${PLUGIN_VERSION} loaded`);
+            const stylesheet = document.createElement("link");
+            stylesheet.rel = "stylesheet";
+            stylesheet.href = new URL("./civitai_v025.css", import.meta.url).href;
+            document.head.append(stylesheet);
+            installMenuHooks();
+        },
+    });
+}

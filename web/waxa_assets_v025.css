@@ -149,10 +149,6 @@
     max-height: none;
 }
 
-.waxa-assets-modal.waxa-assets-standalone .waxa-assets-masonry {
-    column-width: 240px;
-}
-
 .waxa-assets-header {
     display: flex;
     align-items: flex-start;
@@ -344,6 +340,7 @@
 .waxa-assets-chip {
     height: 30px;
     padding: 0 10px;
+    flex: 0 0 auto;
     border: 1px solid transparent;
     border-radius: 7px;
     background: transparent;
@@ -390,6 +387,7 @@
     flex: 1;
     min-height: 0;
     max-height: min(62vh, 720px);
+    padding: 14px 20px;
     overflow-y: auto;
 }
 
@@ -577,22 +575,23 @@
     }
 }
 
+/* Tiles are positioned by JS (row-major masonry): the grid is the containing
+   block and its height is written back on every pass. Padding lives on the
+   scroll box because absolutely positioned children ignore it. */
 .waxa-assets-masonry {
-    column-width: 220px;
-    column-gap: 12px;
-    padding: 14px 20px;
+    position: relative;
 }
 
 .waxa-assets-tile {
+    position: absolute;
+    top: 0;
+    left: 0;
     display: block;
-    break-inside: avoid;
-    margin: 0 0 12px;
+    will-change: transform;
     overflow: hidden;
     border: 1px solid var(--border-color, #3c3c3c);
     border-radius: 10px;
     background: var(--comfy-input-bg, #262626);
-    content-visibility: auto;
-    contain-intrinsic-size: 220px 260px;
 }
 
 .waxa-assets-tile-media {
@@ -950,6 +949,10 @@
     display: flex;
 }
 
+.waxa-assets-filterwrap[hidden] {
+    display: none;
+}
+
 .waxa-assets-popover {
     position: absolute;
     top: calc(100% + 6px);
@@ -1268,12 +1271,28 @@
 
 .waxa-assets-compactwrap {
     position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
     flex: 0 0 auto;
     margin-left: auto;
 }
 
 .waxa-assets-compactwrap[hidden] {
     display: none;
+}
+
+/* In this mode the search field is the only thing allowed to shrink; the four
+   chips on the right keep their natural width so nothing overlaps. */
+.waxa-assets-toolbar.is-compact .waxa-assets-searchgroup {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.waxa-assets-toolbar.is-compact .waxa-assets-searchgroup .waxa-assets-input {
+    width: auto;
+    flex: 1 1 auto;
+    min-width: 90px;
 }
 
 .waxa-assets-compactpanel {
@@ -1284,7 +1303,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    width: min(320px, calc(100vw - 48px));
+    width: min(360px, calc(100vw - 48px));
     max-height: min(70vh, 560px);
     padding: 8px;
     border: 1px solid var(--border-color, #3c3c3c);
@@ -1317,6 +1336,19 @@
     flex: 1 1 auto;
     max-width: none;
     width: 100%;
+}
+
+/* The advanced filters are the same popover widget, re-hosted inside the panel
+   when the toolbar is narrow: strip its floating chrome, keep its rows. */
+.waxa-assets-compactpanel .waxa-assets-popover {
+    position: static;
+    width: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    gap: 6px;
 }
 
 .waxa-assets-compact-row > .waxa-assets-filterwrap {
