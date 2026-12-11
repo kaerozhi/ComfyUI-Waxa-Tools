@@ -138,8 +138,9 @@ const STRINGS = {
         topbarHint: "打开 Waxa 资产浏览器（独立窗口）",
         menuPreview: "预览",
         menuOpenTab: "在新标签页打开原图",
-        menuLoadWorkflow: "在新标签页读取工作流",
+        menuLoadWorkflow: "在 ComfyUI 中加载工作流",
         menuNoWorkflow: "这张图没有内嵌工作流",
+        workflowSent: "已发送到 ComfyUI 页面",
         menuCopyPrompt: "复制提示词",
         menuExportWorkflow: "导出工作流",
         menuDelete: "移除资产记录",
@@ -289,8 +290,9 @@ const STRINGS = {
         topbarHint: "Open the Waxa asset browser in its own window",
         menuPreview: "Preview",
         menuOpenTab: "Open original in a new tab",
-        menuLoadWorkflow: "Open as workflow in a new tab",
-        menuNoWorkflow: "This image has no embedded workflow",
+        menuLoadWorkflow: "Open as workflow in ComfyUI",
+        menuNoWorkflow: "This file has no embedded workflow",
+        workflowSent: "Sent to the ComfyUI tab",
         menuCopyPrompt: "Copy prompt",
         menuExportWorkflow: "Export workflow",
         menuDelete: "Remove from library",
@@ -1498,13 +1500,99 @@ function closeCardMenu() {
 }
 
 /**
- * Load an embedded workflow in a fresh tab instead of replacing the graph the
- * user is working on. The native asset card does the same; this window keeps
- * the current graph untouched and hands the PNG to the frontend's own importer.
+ * Loading an embedded workflow needs ComfyUI's graph. On its own page the
+ * manager cannot reach it directly, so it asks any open ComfyUI tab over a
+ * BroadcastChannel first; only when nobody answers does it fall back to a new
+ * tab. Inside ComfyUI (the in-page dialog) it simply loads here.
  */
-function openAssetWorkflow(asset) {
-    // Loading a workflow needs ComfyUI's graph, so this always targets the app
-    // itself; from the /waxa/assets page window.location.pathname is not it.
+const WORKFLOW_CHANNEL_NAME = "waxa-assets";
+const WORKFLOW_REPLY_TIMEOUT = 600;
+
+function workflowChannel() {
+    try {
+        return new BroadcastChannel(WORKFLOW_CHANNEL_NAME);
+    } catch {
+        return null;
+    }
+}
+
+/** Pull one asset's bytes and hand them to ComfyUI's own importer. */
+async function loadAssetWorkflow(assetId) {
+    const response = await api.fetchApi(`/assets/${assetId}/content`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const blob = await response.blob();
+    const asset = await apiJson(`/assets/${encodeURIComponent(assetId)}`);
+    if (typeof app?.handleFile !== "function") {
+        throw new Error(T.menuNoWorkflow);
+    }
+    await app.handleFile(
+        new File([blob], asset?.name || "workflow.png", {
+            type: blob.type || "image/png",
+        }),
+    );
+}
+
+/** Resolves true when a ComfyUI tab took the request. */
+function sendWorkflowToComfyUI(assetId) {
+    const channel = workflowChannel();
+    if (!channel) return Promise.resolve(false);
+    return new Promise((resolve) => {
+        const finish = (accepted) => {
+            window.clearTimeout(timer);
+            channel.removeEventListener("message", onMessage);
+            channel.close();
+            resolve(accepted);
+        };
+        const onMessage = (event) => {
+            if (
+                event.data?.type === "waxa:workflow-accepted" &&
+                event.data.assetId === assetId
+            ) {
+                finish(true);
+            }
+        };
+        const timer = window.setTimeout(() => finish(false), WORKFLOW_REPLY_TIMEOUT);
+        channel.addEventListener("message", onMessage);
+        channel.postMessage({ type: "waxa:load-workflow", assetId });
+    });
+}
+
+/** Answer workflow requests from the manager page (ComfyUI side only). */
+function listenForWorkflowRequests() {
+    const channel = workflowChannel();
+    if (!channel) return;
+    channel.addEventListener("message", (event) => {
+        const data = event.data || {};
+        if (data.type !== "waxa:load-workflow" || !data.assetId) return;
+        channel.postMessage({
+            type: "waxa:workflow-accepted",
+            assetId: data.assetId,
+        });
+        void loadAssetWorkflow(data.assetId).catch((error) => {
+            toast("error", T.menuLoadWorkflow, error.message || String(error));
+        });
+    });
+}
+
+async function openAssetWorkflow(asset) {
+    if (app) {
+        try {
+            await loadAssetWorkflow(asset.id);
+            // This dialog sits right on top of the graph, so step out of the way
+            // once the workflow is on the canvas.
+            closeResults();
+        } catch (error) {
+            toast("error", T.menuLoadWorkflow, error.message || String(error));
+        }
+        return;
+    }
+    if (await sendWorkflowToComfyUI(asset.id)) {
+        toast("success", T.menuLoadWorkflow, T.workflowSent);
+        return;
+    }
+    // No ComfyUI tab listening (closed, or a browser without BroadcastChannel):
+    // load it in a page of its own. It always targets the app root, never this
+    // page's /waxa/assets path.
     const url = `${window.location.origin}/?waxa=workflow&asset=${encodeURIComponent(asset.id)}`;
     const win = window.open(url, "_blank");
     if (!win) toast("warning", T.menuLoadWorkflow, T.popoutBlocked);
@@ -1524,17 +1612,7 @@ async function loadPendingWorkflow() {
         await sleep(500);
     }
     try {
-        const response = await api.fetchApi(`/assets/${assetId}/content`);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const blob = await response.blob();
-        const asset = await apiJson(`/assets/${encodeURIComponent(assetId)}`);
-        const filename = asset?.name || "workflow.png";
-        if (typeof app?.handleFile !== "function") {
-            throw new Error(T.menuNoWorkflow);
-        }
-        await app.handleFile(new File([blob], filename, {
-            type: blob.type || "image/png",
-        }));
+        await loadAssetWorkflow(assetId);
     } catch (error) {
         toast("error", T.menuLoadWorkflow, error.message || String(error));
     }
@@ -1574,17 +1652,21 @@ function openCardMenu(event, current, index, tile) {
         () => void copyPrompt(asset),
         !["image", "video"].includes(asset.kind),
     );
-    if (asset.kind === "image") {
+    if (asset.kind === "image" || asset.kind === "video") {
         add(
             T.menuLoadWorkflow,
-            () => openAssetWorkflow(asset),
-            asset.has_workflow === false,
+            () => void openAssetWorkflow(asset),
+            // Videos have no index flag; the loader reports back when the file
+            // turns out to carry no workflow.
+            asset.kind === "image" && asset.has_workflow === false,
         );
-        add(
-            T.menuExportWorkflow,
-            () => void exportWorkflow(asset),
-            asset.has_workflow === false,
-        );
+        if (asset.kind === "image") {
+            add(
+                T.menuExportWorkflow,
+                () => void exportWorkflow(asset),
+                asset.has_workflow === false,
+            );
+        }
     }
     const civitai = window.waxaCivitai;
     const publishable =
@@ -1990,6 +2072,7 @@ async function openResults(options = {}) {
     const compactPanel = element("div", "waxa-assets-compactpanel");
     compactPanel.hidden = true;
     compactWrap.append(compactButton, compactPanel);
+    compactWrap.hidden = true;
     toolbar.append(compactWrap);
 
     const WIDE_ORDER = [
@@ -2010,7 +2093,10 @@ async function openResults(options = {}) {
         [T.labelType, () => typeSelect],
     ];
 
-    let compactMode = false;
+    // null until the first measurement: the initial call must actually build
+    // the toolbar instead of being dismissed as "no change". A plain false here
+    // left the compact button visible with an empty panel on wide screens.
+    let compactMode = null;
     const setCompactToolbar = (compact) => {
         if (compact === compactMode) return;
         compactMode = compact;
@@ -2126,8 +2212,8 @@ async function openResults(options = {}) {
         cleanup: null,
     };
     state.results = current;
-    current.compact = compactMode;
     setCompactToolbar(toolbar.clientWidth < TOOLBAR_WIDE_MIN);
+    current.compact = compactMode;
 
     // Column count follows the grid's own width: the folder sidebar and the
     // window both change it without a page-level media query noticing.
@@ -2145,6 +2231,12 @@ async function openResults(options = {}) {
             ? `${T.filterButton} · ${T.filterActive.replace("{n}", String(count))}`
             : T.filterButton;
         filterButton.classList.toggle("is-active", count > 0);
+        // The chip is hidden while the toolbar is compact, so the panel button
+        // carries the same count; otherwise active filters become invisible.
+        compactButton.textContent = count
+            ? `${T.moreFilters} · ${count}`
+            : T.moreFilters;
+        compactButton.classList.toggle("has-filters", count > 0);
     };
 
     const persistFilters = () => {
@@ -3005,6 +3097,9 @@ if (app) {
             stylesheet.href = new URL("./waxa_assets_v026.css", import.meta.url).href;
             document.head.append(stylesheet);
             installHooks();
+            // Lets the manager page hand a workflow to this tab instead of
+            // opening yet another one.
+            listenForWorkflowRequests();
             const enabled = await checkAssets();
             void loadPendingWorkflow();
             const standalone = standaloneRequested();

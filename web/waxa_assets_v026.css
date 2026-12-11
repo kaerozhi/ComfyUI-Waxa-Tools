@@ -104,6 +104,8 @@
     background: rgb(0 0 0 / 0.55);
     backdrop-filter: blur(4px);
     font-family: var(--font-family, system-ui, sans-serif);
+    /* Everything inside - selects, date pickers, scrollbars - is dark themed. */
+    color-scheme: dark;
 }
 
 .waxa-assets-modal {
@@ -330,6 +332,14 @@
     font-size: 12px;
     cursor: pointer;
     text-overflow: ellipsis;
+    /* Without this the browser draws the dropped-down list with the light OS
+       palette: white text on light grey, unreadable on a dark UI. */
+    color-scheme: dark;
+}
+
+.waxa-assets-select option {
+    background: var(--comfy-input-bg, #2a2a2a);
+    color: var(--fg-color, #e8e8e8);
 }
 
 .waxa-assets-select:focus {
@@ -369,6 +379,13 @@
     border-color: transparent;
     background: var(--p-primary-color, #5b9dff);
     color: #fff;
+}
+
+/* Same idea, different meaning: the compact panel button keeps a marker while
+   filters are active, even when the panel itself is closed. */
+.waxa-assets-chip.has-filters {
+    border-color: var(--p-primary-color, #5b9dff);
+    color: var(--p-primary-color, #5b9dff);
 }
 
 .waxa-assets-chip.primary {
