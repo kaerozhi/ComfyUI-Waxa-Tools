@@ -1713,6 +1713,29 @@
     line-height: 1.5;
 }
 
+/* Publish / archive / delete sit outside the scroll area: the generation data
+   can be long, and these three should never be something you scroll for. */
+.waxa-assets-detail-foot {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    padding: 10px 14px;
+    border-top: 1px solid rgb(255 255 255 / 0.1);
+    background: rgb(0 0 0 / 0.18);
+}
+
+.waxa-assets-detail-action.is-primary {
+    border-color: transparent;
+    background: var(--waxa-accent, #008e59);
+    color: #fff;
+}
+
+.waxa-assets-detail-action.is-primary:hover:not(:disabled) {
+    filter: brightness(1.08);
+}
+
 .waxa-assets-detail-scroll {
     flex: 1 1 auto;
     min-height: 0;
@@ -2323,7 +2346,12 @@
         flex: 0 0 auto;
         width: 100%;
         max-width: none;
-        max-height: 42vh;
+        max-height: 46vh;
+    }
+
+    /* Even thirds on a phone: the whole row is a thumb target. */
+    .waxa-assets-detail-foot .waxa-assets-detail-action {
+        flex: 1 1 0;
     }
 }
 

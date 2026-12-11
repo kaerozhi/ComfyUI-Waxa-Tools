@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.5.4";
+const PLUGIN_VERSION = "0.5.5";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -2499,26 +2499,6 @@ function assetInfoBlock(asset, onEdit) {
     editButton.type = "button";
     editButton.addEventListener("click", onEdit);
     headActions.append(editButton);
-    // Publishing is one click from here on purpose: the descriptor already
-    // carries title, description and tags, so "quick" needs nothing typed.
-    const civitai = window.waxaCivitai;
-    if (
-        civitai &&
-        civitaiEnabled() &&
-        asset.kind === "image" &&
-        ["output", "input", "temp"].includes(asset.source)
-    ) {
-        const publishButton = element("button", "waxa-assets-gen-copy", T.menuQuickPublish);
-        publishButton.type = "button";
-        publishButton.title = T.quickPublishHint;
-        publishButton.addEventListener("click", () => {
-            const descriptor = publishDescriptor(asset);
-            // The publish dialog and its toasts would paint under the lightbox.
-            closeLightbox();
-            civitai.quick(descriptor);
-        });
-        headActions.append(publishButton);
-    }
     head.append(headActions);
     section.append(head);
 
@@ -2751,9 +2731,10 @@ function openLightbox(current, index) {
     close.setAttribute("aria-label", T.close);
 
     /*
-     * Everything actionable about the current asset lives at the head of the
-     * detail panel: an absolutely positioned bar at the bottom of the overlay
-     * ended up on top of the panel's own text on phones and tablets.
+     * The panel is three stacked pieces: a fixed head (which asset is this),
+     * a scrolling body (what is saved about it), and a fixed foot with the
+     * actions — publish / archive / delete stay put so they are always one
+     * click away, however long the generation data is.
      */
     const detailHead = element("div", "waxa-assets-detail-head");
     const nameRow = element("div", "waxa-assets-detail-namerow");
@@ -2783,6 +2764,41 @@ function openLightbox(current, index) {
     const original = element("a", "waxa-assets-detail-link", T.lightboxOpen);
     original.target = "_blank";
     original.rel = "noopener";
+    actionRow.append(original);
+
+    const keys = [T.lightboxKeys];
+    if (civitaiEnabled()) keys.push("P " + T.menuPublish);
+    if (piclistEnabled()) keys.push("U " + T.upload);
+    const keysLine = element(
+        "div",
+        "waxa-assets-detail-keys",
+        keys.join(" · "),
+    );
+
+    detailHead.append(nameRow, actionRow, keysLine);
+
+    const panel = element("div", "waxa-assets-detail-scroll");
+
+    const detailFoot = element("div", "waxa-assets-detail-foot");
+    const civitai = window.waxaCivitai;
+    let publish = null;
+    if (civitai && civitaiEnabled()) {
+        publish = element("button", "waxa-assets-detail-action is-primary", T.menuQuickPublish);
+        publish.type = "button";
+        publish.title = T.quickPublishHint;
+        publish.addEventListener("click", async () => {
+            const active = current.items[position];
+            if (!active) return;
+            // The native record carries the saved title / description / tags;
+            // the tile item only knows the file. publishDescriptor needs both.
+            const native = await loadAsset(active.id);
+            const descriptor = publishDescriptor({ ...(native || {}), ...active });
+            // The publish dialog and its toasts would paint under the lightbox.
+            closeLightbox();
+            civitai.quick(descriptor);
+        });
+        detailFoot.append(publish);
+    }
     const archive = element("button", "waxa-assets-detail-action", T.lbArchive);
     archive.type = "button";
     archive.addEventListener("click", () => {
@@ -2809,25 +2825,20 @@ function openLightbox(current, index) {
             });
         }
     });
-    actionRow.append(original, archive, wipe);
+    detailFoot.append(archive, wipe);
 
-    const keys = [T.lightboxKeys];
-    if (civitaiEnabled()) keys.push("P " + T.menuPublish);
-    if (piclistEnabled()) keys.push("U " + T.upload);
-    const keysLine = element(
-        "div",
-        "waxa-assets-detail-keys",
-        keys.join(" · "),
-    );
-
-    detailHead.append(nameRow, actionRow, keysLine);
-    const panel = element("div", "waxa-assets-detail-scroll");
-    info.append(detailHead, panel);
+    info.append(detailHead, panel, detailFoot);
 
     const syncDetail = () => {
         const asset = current.items[position];
         const rating = Number(asset?.rating) || 0;
         for (const [n, star] of stars) star.classList.toggle("is-on", n <= rating);
+        if (publish) {
+            publish.disabled =
+                !asset ||
+                asset.kind !== "image" ||
+                !["output", "input", "temp"].includes(asset.source);
+        }
         archive.disabled = !asset;
         wipe.disabled = !asset;
     };
