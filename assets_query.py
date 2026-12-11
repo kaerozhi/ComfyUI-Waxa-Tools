@@ -980,7 +980,7 @@ def _delete_sync(asset_id: str, delete_file: bool) -> dict[str, Any]:
     return result
 
 
-def _meta_sync(asset_id: str) -> dict[str, Any] | None:
+def _meta_sync(asset_id: str, light: bool = False) -> dict[str, Any] | None:
     if not asset_id:
         return None
     db_path = _assets_db_path()
@@ -1014,6 +1014,11 @@ def _meta_sync(asset_id: str) -> dict[str, Any] | None:
         "kind": kind,
         **read_generation_meta(path),
     }
+    # A workflow graph is easily hundreds of kilobytes, and the lightbox asks for
+    # one per swipe. The light copy keeps the fact, not the graph.
+    result["has_workflow"] = bool(result.get("workflow"))
+    if light:
+        result["workflow"] = None
     if not path or not os.path.exists(path):
         return result
     return result
@@ -1316,8 +1321,9 @@ async def index_status(_request: web.Request) -> web.Response:
 
 async def asset_meta(request: web.Request) -> web.Response:
     asset_id = request.query.get("id", "")
+    light = request.query.get("light") in {"1", "true"}
     try:
-        payload = await asyncio.to_thread(_meta_sync, asset_id)
+        payload = await asyncio.to_thread(_meta_sync, asset_id, light)
     except Exception as error:  # noqa: BLE001 - report, never 500 the loop
         return web.json_response(
             {"error": "meta_failed", "message": str(error)}, status=500

@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.5.1";
+const PLUGIN_VERSION = "0.5.2";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -44,6 +44,9 @@ const MONTAGE_MAX = 9;
 const MONTAGE_MAX_EDGE = 8192;
 const UUID_RE =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// A big workflow graph can take a while to leave the machine; 20s is generous
+// for the LAN case and still short enough to fail visibly instead of hanging.
+const API_TIMEOUT_MS = 20000;
 
 const STRINGS = {
     zh: {
@@ -309,6 +312,8 @@ const STRINGS = {
         editorHint:
             "标题与描述存在资产的自定义元数据里，标签会同步到 ComfyUI 的标签系统；发布到 CivitAI 时会自动读这三项。",
         lightboxKeys: "0-5 评分 · D 删除文件 · A 归档 · E 编辑",
+        lbArchive: "归档",
+        lbDelete: "删除",
         publishMissing: "发布入口没加载（Civitai 模块未就绪）",
         archived: "已从资产管理器移除",
     },
@@ -576,6 +581,8 @@ const STRINGS = {
         editorHint:
             "Title and description live in the asset's user metadata, tags sync to ComfyUI's tag system, and publishing to CivitAI reads all three back.",
         lightboxKeys: "0-5 rate · D delete file · A archive · E edit",
+        lbArchive: "Archive",
+        lbDelete: "Delete",
         publishMissing: "Publishing is not loaded (the Civitai module is missing)",
         archived: "Removed from the manager",
     },
@@ -772,6 +779,12 @@ function toast(kind, title, description) {
 }
 
 async function apiJson(path, options = {}) {
+    // A request that never settles leaves a "loading" label on screen forever,
+    // which reads as a broken panel rather than a slow network. Give every call
+    // a deadline unless the caller brought its own signal.
+    if (!options.signal && typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
+        options = { ...options, signal: AbortSignal.timeout(API_TIMEOUT_MS) };
+    }
     const response = await api.fetchApi(path, options);
     if (!response.ok) {
         let message = `HTTP ${response.status}`;
@@ -904,14 +917,22 @@ async function loadAsset(id, force = false) {
     }
 }
 
-async function loadAssetMeta(id) {
+/**
+ * Generation data for one asset. ``light`` leaves the workflow graph behind:
+ * a single graph can be several hundred kilobytes, and the lightbox opens one
+ * after another while the finger swipes, so shipping them all would queue up
+ * requests the panel never gets to show. The full copy is fetched on demand
+ * (export / load into ComfyUI).
+ */
+async function loadAssetMeta(id, light = false) {
     if (!id) return null;
-    if (state.meta.has(id)) return state.meta.get(id);
+    const key = light ? `${id}:light` : id;
+    if (state.meta.has(key)) return state.meta.get(key);
     try {
         const meta = await apiJson(
-            `/waxa/assets/meta?id=${encodeURIComponent(id)}`,
+            `/waxa/assets/meta?id=${encodeURIComponent(id)}${light ? "&light=1" : ""}`,
         );
-        state.meta.set(id, meta);
+        state.meta.set(key, meta);
         return meta;
     } catch (error) {
         console.warn("[waxa-assets] meta failed:", error.message);
@@ -2158,7 +2179,8 @@ async function publishSelectionToCivitai(current) {
     if (picked.length > 1) toast("info", T.publishCivitai, T.publishOneAtATime);
 }
 
-async function deleteAsset(asset, current, deleteFile = false, options = {}) {    if (!window.confirm(deleteFile ? T.deleteFileConfirm : T.deleteConfirm)) return false;
+async function deleteAsset(asset, current, deleteFile = false, options = {}) {
+    if (!window.confirm(deleteFile ? T.deleteFileConfirm : T.deleteConfirm)) return false;
     try {
         const result = await apiJson("/waxa/assets/delete", {
             method: "POST",
@@ -2372,6 +2394,10 @@ const MARQUEE_MIN_DRAG = 5;
  */
 function startMarquee(current, event) {
     if (event.button !== 0) return;
+    // A finger dragging the grid means "scroll", never "rubber band". Browsers
+    // only cancel the pointer once the pan wins, which is already after a few
+    // moves, so a scroll would select a handful of tiles on the way past.
+    if (event.pointerType && event.pointerType !== "mouse") return;
     const target = event.target;
     if (
         target?.closest(
@@ -2582,7 +2608,7 @@ function metaSection(title, text, copyable = true) {
 async function paintLightboxInfo(box, asset, token, isCurrent) {
     box.replaceChildren(element("div", "waxa-assets-gen-loading", T.genLoading));
     const [meta, full] = await Promise.all([
-        loadAssetMeta(asset.id),
+        loadAssetMeta(asset.id, true),
         loadAsset(asset.id),
     ]);
     if (!isCurrent(token) || !box.isConnected) return;
@@ -2591,7 +2617,7 @@ async function paintLightboxInfo(box, asset, token, isCurrent) {
         Boolean(meta?.prompt) ||
         Boolean(meta?.resources?.length) ||
         Number(meta?.params?.steps) > 0 ||
-        Boolean(meta?.workflow) ||
+        Boolean(meta?.has_workflow) ||
         Boolean(meta?.params?.duration) ||
         Boolean(meta?.params?.fps);
 
@@ -2699,17 +2725,75 @@ function openLightbox(current, index) {
     const keys = [T.lightboxKeys];
     if (civitaiEnabled()) keys.push("P " + T.menuPublish);
     if (piclistEnabled()) keys.push("U " + T.upload);
+    // A phone has no keyboard, so the two operations worth doing with a thumb
+    // become buttons. Anything that needs typing (tags, description) stays on
+    // the desktop.
+    const touchBar = element("div", "waxa-assets-lightbox-touch");
+    const stars = new Map();
+    for (let n = 1; n <= 5; n += 1) {
+        const star = element("button", "waxa-assets-lightbox-star", "★");
+        star.type = "button";
+        star.title = `${T.rating} ${n}`;
+        star.addEventListener("click", async () => {
+            const active = current.items[position];
+            if (!active) return;
+            const current0 = Number(active.rating) || 0;
+            // Tapping the same star clears it, like the star row on a tile.
+            await changeRating(active.id, current0 === n ? 0 : n);
+            active.rating = current0 === n ? 0 : n;
+            syncTouch();
+        });
+        stars.set(n, star);
+        touchBar.append(star);
+    }
+    const archive = element("button", "waxa-assets-lightbox-action", T.lbArchive);
+    archive.type = "button";
+    archive.addEventListener("click", () => {
+        const active = current.items[position];
+        if (active) {
+            void deleteAsset(active, current, false, {
+                closeLightbox: true,
+                reset: false,
+            });
+        }
+    });
+    const wipe = element(
+        "button",
+        "waxa-assets-lightbox-action is-danger",
+        T.lbDelete,
+    );
+    wipe.type = "button";
+    wipe.addEventListener("click", () => {
+        const active = current.items[position];
+        if (active) {
+            void deleteAsset(active, current, true, {
+                closeLightbox: true,
+                reset: false,
+            });
+        }
+    });
+    touchBar.append(element("span", "waxa-assets-lightbox-spacer"), archive, wipe);
+
+    const syncTouch = () => {
+        const asset = current.items[position];
+        const rating = Number(asset?.rating) || 0;
+        for (const [n, star] of stars) star.classList.toggle("is-on", n <= rating);
+        archive.disabled = !asset;
+        wipe.disabled = !asset;
+    };
+
     foot.append(
         title,
         counter,
         original,
         element("span", "waxa-assets-lightbox-keys", keys.join(" · ")),
+        touchBar,
     );
 
     let token = 0;
     const isCurrent = (value) => value === token;
     let position = Math.max(0, Math.min(index, current.items.length - 1));
-    const paint = () => {
+    const paint = (slide = 0) => {
         const asset = current.items[position];
         if (!asset) return;
         token += 1;
@@ -2744,6 +2828,15 @@ function openLightbox(current, index) {
         original.hidden = !url;
         prev.disabled = position <= 0;
         next.disabled = position >= current.items.length - 1;
+        // A step with no transition reads as "nothing happened, then the image
+        // teleported". Re-triggering the animation per step gives the swipe a
+        // direction to follow; the first paint stays still.
+        if (slide) {
+            body.classList.remove("is-slide-next", "is-slide-prev");
+            void body.offsetWidth;
+            body.classList.add(slide > 0 ? "is-slide-next" : "is-slide-prev");
+        }
+        syncTouch();
         void paintLightboxInfo(info, asset, token, isCurrent);
     };
 
@@ -2751,7 +2844,7 @@ function openLightbox(current, index) {
         const target = position + delta;
         if (target < 0 || target >= current.items.length) return;
         position = target;
-        paint();
+        paint(delta);
     };
     prev.addEventListener("click", () => step(-1));
     next.addEventListener("click", () => step(1));

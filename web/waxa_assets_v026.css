@@ -678,7 +678,9 @@
 }
 
 .waxa-assets-batchgroup .waxa-assets-input {
-    height: 28px;
+    /* Same 30px as the chips it sits beside; a 2px step is exactly the kind of
+       thing the eye catches on a toolbar. */
+    height: 30px;
     min-width: 150px;
     flex: 0 1 200px;
     border-color: rgb(255 255 255 / 0.32);
@@ -1471,7 +1473,8 @@
 }
 
 .waxa-assets-date {
-    height: 28px;
+    /* Matches the buttons that sit beside it in the date popover. */
+    height: 30px;
     padding: 0 6px;
     border: 1px solid var(--border-color, #3c3c3c);
     border-radius: 7px;
@@ -1485,9 +1488,12 @@
 .waxa-assets-pager {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    /* Two rows of pager reads as a layout accident; the count absorbs the
+       pressure instead (it is dropped entirely on a phone). */
+    flex-wrap: nowrap;
     justify-content: center;
     gap: 8px;
+    min-width: 0;
 }
 
 .waxa-assets-pageinput {
@@ -1514,6 +1520,11 @@
     color: var(--descrip-text, #a0a0a0);
     font-size: 12px;
     white-space: nowrap;
+    /* First thing to give up room: the total is nice to know, not a control. */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 0 1 auto;
+    min-width: 0;
 }
 
 /* ---------- lightbox ---------- */
@@ -1629,6 +1640,120 @@
     margin-left: auto;
     color: rgb(255 255 255 / 0.45);
     white-space: nowrap;
+}
+
+/* A thumb cannot press "A" or "3", so the handful of operations that make
+   sense without a keyboard get their own row. It only shows up on touch or a
+   narrow window; a desktop with a keyboard keeps the hint line. */
+.waxa-assets-lightbox-touch {
+    display: none;
+    flex: 0 0 100%;
+    align-items: center;
+    gap: 4px;
+    margin-top: 2px;
+}
+
+.waxa-assets-lightbox-star {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: rgb(255 255 255 / 0.28);
+    font-size: 17px;
+    line-height: 32px;
+    cursor: pointer;
+}
+
+.waxa-assets-lightbox-star.is-on {
+    color: #ffc93c;
+}
+
+.waxa-assets-lightbox-spacer {
+    flex: 1;
+}
+
+.waxa-assets-lightbox-action {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid rgb(255 255 255 / 0.22);
+    border-radius: 8px;
+    background: rgb(255 255 255 / 0.06);
+    color: rgb(255 255 255 / 0.88);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.waxa-assets-lightbox-action:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.waxa-assets-lightbox-action.is-danger {
+    border-color: rgb(255 108 108 / 0.45);
+    color: #ff9d9d;
+}
+
+@media (hover: none), (max-width: 560px) {
+    .waxa-assets-lightbox-touch {
+        display: flex;
+    }
+}
+
+/* The extra row needs its own room on a tablet, where the phone block below
+   does not apply. */
+@media (hover: none) {
+    .waxa-assets-lightbox {
+        padding-bottom: 112px;
+    }
+
+    .waxa-assets-lightbox-stage img,
+    .waxa-assets-lightbox-stage video {
+        max-height: calc(100dvh - 214px);
+    }
+}
+
+/* Stepping through the lightbox used to swap the picture with no transition,
+   which reads as a flash rather than a move. */
+.waxa-assets-lightbox-body.is-slide-next {
+    animation: waxa-assets-slide-next 180ms ease-out;
+}
+
+.waxa-assets-lightbox-body.is-slide-prev {
+    animation: waxa-assets-slide-prev 180ms ease-out;
+}
+
+@keyframes waxa-assets-slide-next {
+    from {
+        opacity: 0.3;
+        transform: translateX(28px);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes waxa-assets-slide-prev {
+    from {
+        opacity: 0.3;
+        transform: translateX(-28px);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .waxa-assets-lightbox-body.is-slide-next,
+    .waxa-assets-lightbox-body.is-slide-prev {
+        animation: none;
+    }
 }
 
 /* ---------- asset info (title / description / tags) ---------- */
@@ -2341,6 +2466,12 @@
         flex: none;
     }
 
+    /* One control height on a phone, the same 40px as the chips beside it. */
+    .waxa-assets-batchgroup .waxa-assets-input {
+        height: 40px;
+        min-width: 120px;
+    }
+
     .waxa-assets-scroll {
         padding: 10px 12px 16px;
     }
@@ -2433,7 +2564,7 @@
     /* Lightbox: keyboard hints are dead weight, the arrows sit closer to the
        edge and the bar wraps instead of overflowing. */
     .waxa-assets-lightbox {
-        padding: 56px 6px 96px;
+        padding: 56px 6px 132px;
     }
 
     .waxa-assets-lightbox-keys {
@@ -2457,11 +2588,20 @@
 
     .waxa-assets-lightbox-stage img,
     .waxa-assets-lightbox-stage video {
-        max-height: calc(100dvh - 170px);
+        max-height: calc(100dvh - 224px);
     }
 
     .waxa-assets-lightbox-body {
-        height: calc(100dvh - 150px);
+        height: calc(100dvh - 204px);
+    }
+
+    /* The pager keeps one row; the total is the first thing to go. */
+    .waxa-assets-pagercount {
+        display: none;
+    }
+
+    .waxa-assets-pageinput {
+        width: 52px;
     }
 
     .waxa-assets-tile-info {
