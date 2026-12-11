@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.4.0";
+const PLUGIN_VERSION = "0.4.1";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -242,6 +242,9 @@ const STRINGS = {
         batchDeleteConfirm:
             "删除选中的 {n} 个资产及其磁盘文件？文件会被永久删除，无法撤销。",
         batchClear: "取消选择",
+        quickEdit: "快速编辑",
+        stitchVideo: "拼接成片",
+        comingSoon: "即将上线",
         montage: "拼接成一张图",
         montageTitle: "拼接成一张图",
         montageSubtitle: "已选 {n} 张，按列表顺序排列。",
@@ -250,13 +253,13 @@ const STRINGS = {
         montageRows: "指定行数",
         montageCols: "指定列数",
         montageCount: "行数 / 列数",
-        montageCountHint: "自动时行列按图片数量取最接近的正方形。",
+        montageCountHint: "自动：每行铺满宽度，最宽的那张独占一行。",
         montageGap: "间隙（像素）",
         montageBackground: "背景色",
         montageTransparent: "透明背景（PNG）",
         montageFit: "单元格填充",
         montageFitContain: "完整显示，不裁切",
-        montageFitCover: "填满，裁掉多余",
+        montageFitCover: "每行统一裁切，边角齐平",
         montageTitles: "每格显示资产标题",
         montageMainTitle: "主标题",
         montageMainTitlePlaceholder: "留空则不显示",
@@ -479,6 +482,9 @@ const STRINGS = {
         batchDeleteConfirm:
             "Delete {n} assets and their files? The files are gone for good.",
         batchClear: "Clear selection",
+        quickEdit: "Quick edit",
+        stitchVideo: "Join videos",
+        comingSoon: "coming soon",
         montage: "Stitch into one image",
         montageTitle: "Stitch into one image",
         montageSubtitle: "{n} selected, laid out in list order.",
@@ -487,13 +493,13 @@ const STRINGS = {
         montageRows: "Fixed rows",
         montageCols: "Fixed columns",
         montageCount: "Rows / columns",
-        montageCountHint: "Auto picks the squarest grid for the count.",
+        montageCountHint: "Auto fills every row; the widest frame gets its own.",
         montageGap: "Gap (px)",
         montageBackground: "Background",
         montageTransparent: "Transparent background (PNG)",
         montageFit: "Cell fit",
         montageFitContain: "Show whole image, no crop",
-        montageFitCover: "Fill the cell, crop the overflow",
+        montageFitCover: "Crop each row to one shape",
         montageTitles: "Asset title under each cell",
         montageMainTitle: "Main title",
         montageMainTitlePlaceholder: "Leave blank to skip",
@@ -2018,8 +2024,12 @@ function paintSelection(current) {
             String(current.selected.size),
         );
     }
-    // Stitching only makes sense for a handful of images.
-    if (current.batchMontage) current.batchMontage.hidden = !canMontage(current);
+    // Quick edit only makes sense for a handful of images.
+    if (current.quickWrap) {
+        const usable = canMontage(current);
+        current.quickWrap.hidden = !usable;
+        if (!usable && current.closeQuickMenu) current.closeQuickMenu();
+    }
 }
 
 /** Toggle one tile; Shift extends from the last clicked tile. */
@@ -3315,10 +3325,50 @@ async function openResults(options = {}) {
         );
         void uploadToPiclist(picked);
     });
-    const batchMontage = element("button", "waxa-assets-chip", T.montage);
+    const batchMontage = element("button", "waxa-assets-chip", T.quickEdit);
     batchMontage.type = "button";
     batchMontage.hidden = true;
-    batchMontage.addEventListener("click", () => void openMontageDialog(current));
+    batchMontage.setAttribute("aria-haspopup", "menu");
+    batchMontage.setAttribute("aria-expanded", "false");
+    const quickMenu = element("div", "waxa-assets-menu");
+    quickMenu.hidden = true;
+    quickMenu.setAttribute("role", "menu");
+    const quickMontage = element("button", "waxa-assets-menu-item", T.montageTitle);
+    quickMontage.type = "button";
+    quickMontage.setAttribute("role", "menuitem");
+    quickMontage.addEventListener("click", () => {
+        closeQuickMenu();
+        void openMontageDialog(current);
+    });
+    // The video cut lands later; the slot stays visible so the menu reads as
+    // a place for more editing actions rather than a single hidden button.
+    const quickStitch = element("button", "waxa-assets-menu-item", T.stitchVideo);
+    quickStitch.type = "button";
+    quickStitch.disabled = true;
+    quickStitch.setAttribute("role", "menuitem");
+    quickStitch.append(
+        element("span", "waxa-assets-menu-hint", T.comingSoon),
+    );
+    quickMenu.append(quickMontage, quickStitch);
+    const quickWrap = element("div", "waxa-assets-dropdown");
+    quickWrap.append(batchMontage, quickMenu);
+    const closeQuickMenu = () => {
+        quickMenu.hidden = true;
+        batchMontage.setAttribute("aria-expanded", "false");
+    };
+    const toggleQuickMenu = () => {
+        const open = quickMenu.hidden;
+        quickMenu.hidden = !open;
+        batchMontage.setAttribute("aria-expanded", open ? "true" : "false");
+    };
+    batchMontage.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggleQuickMenu();
+    });
+    modal.addEventListener("click", (event) => {
+        if (quickMenu.hidden) return;
+        if (!quickWrap.contains(event.target)) closeQuickMenu();
+    });
     const batchRemove = element("button", "waxa-assets-chip", T.batchRemove);
     batchRemove.type = "button";
     batchRemove.addEventListener("click", () => void batchDelete(current, false));
@@ -3343,7 +3393,7 @@ async function openResults(options = {}) {
         batchCount,
         batchRating,
         batchTagGroup,
-        batchMontage,
+        quickWrap,
         batchUpload,
         batchRemove,
         batchDeleteButton,
@@ -3386,7 +3436,9 @@ async function openResults(options = {}) {
         anchorIndex: null,
         batchBar,
         batchCount,
-        batchMontage,
+        quickWrap,
+        quickMenu,
+        closeQuickMenu,
         fetchPage: null,
         refreshStats,
         reload: null,
@@ -4416,7 +4468,9 @@ function installHooks() {
     window.setInterval(scheduleScan, 3000);
     document.addEventListener("keydown", (event) => {
         if (event.key !== "Escape") return;
-        if (state.cardMenu) closeCardMenu();
+        if (state.results?.quickMenu && !state.results.quickMenu.hidden) {
+            state.results.closeQuickMenu();
+        } else if (state.cardMenu) closeCardMenu();
         else if (state.montageDialog) closeMontageDialog();
         else if (state.tagDialog) closeTagDialog();
         else if (state.organizeDialog) closeOrganizeDialog();

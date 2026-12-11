@@ -1,16 +1,18 @@
 """Stitch selected images into one sheet.
 
-Built for the "nine-grid" case: pick a handful of outputs in the asset manager,
-get one image you can post. Cells share one size, images are letterboxed (no
-cropping by default) on a solid background, and every cell can carry its asset
-title.
+Pick a handful of outputs in the asset manager, get one image you can post. The
+sheet is built out of justified rows rather than a grid: every row spans the
+full width, each row's height follows from the proportions of the images in it,
+and each image fills its slot exactly. No empty cell at the end, no letterbox
+bands, and a wide frame naturally ends up alone on its row while portraits pair
+up underneath it.
 
 Three limits are deliberate:
 
 * nine images — past that a thumbnail on any feed is unreadable, and 3x3 is the
   shape people already know from WeChat;
-* one shared cell size — mixed portrait/landscape always letterboxes rather
-  than cropping, so nothing silently disappears;
+* nothing is cropped unless asked for — a mixed selection keeps whole frames and
+  only the row heights differ;
 * a canvas budget — a 16k x 16k sheet is a gigabyte of RGB inside Pillow and
   will not survive a modest machine.
 """
@@ -31,8 +33,12 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 _ROUTES_REGISTERED = False
 
 MAX_IMAGES = 9
-DEFAULT_CELL_LIMIT = 1400  # longest cell edge, before the canvas budget
+BASE_WIDTH = 2000  # sheet width before the height/pixel budget kicks in
+MAX_HEIGHT = 5200
 MAX_CANVAS_PIXELS = 64_000_000  # ~256 MB as RGB
+TARGET_ASPECT = 0.85  # width/height we aim for; feeds like 4:5 more than 16:9
+WIDE_ASPECT = 1.45  # beyond this a sheet starts to read as a ribbon
+AREA_WEIGHT = 0.15  # tie-break: prefer rows whose images are similar in size
 OUTPUT_SUBDIR = "waxa_montage"
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 FONT_CANDIDATES = (
@@ -101,21 +107,84 @@ def _asset_rows(ids: list[str]) -> dict[str, dict[str, Any]]:
 # ---------------------------------------------------------------------- layout
 
 
-def _grid(count: int, mode: str, rows: int, cols: int) -> tuple[int, int]:
-    """Rows and columns for the given count.
+def _compositions(count: int) -> list[tuple[int, ...]]:
+    """Every way to cut ``count`` ordered items into rows; 2**(n-1) at most."""
+    result: list[tuple[int, ...]] = []
 
-    ``auto`` follows the familiar shapes (4 -> 2x2, 9 -> 3x3); an explicit row
-    count wins over an explicit column count when both are supplied.
-    """
-    if count <= 0:
-        return 1, 1
+    def walk(start: int, acc: list[int]) -> None:
+        if start == count:
+            result.append(tuple(acc))
+            return
+        for size in range(1, count - start + 1):
+            acc.append(size)
+            walk(start + size, acc)
+            acc.pop()
+
+    walk(0, [])
+    return result
+
+
+def _candidates(count: int, mode: str, rows: int, cols: int) -> list[tuple[int, ...]]:
+    """Row shapes worth scoring: everything for auto, a subset when pinned."""
+    every = _compositions(count)
     if mode == "rows" and rows > 0:
-        return rows, max(1, math.ceil(count / rows))
-    if mode == "cols" and cols > 0:
-        cols = cols
-        return max(1, math.ceil(count / cols)), cols
-    cols = max(1, math.ceil(math.sqrt(count)))
-    return max(1, math.ceil(count / cols)), cols
+        want = max(1, min(count, int(rows)))
+        picked = [shape for shape in every if len(shape) == want]
+    elif mode == "cols" and cols > 0:
+        limit = max(1, min(count, int(cols)))
+        want = max(1, math.ceil(count / limit))
+        picked = [shape for shape in every if len(shape) == want and max(shape) <= limit]
+    else:
+        picked = every
+    return picked or every
+
+
+def _measure(
+    shape: tuple[int, ...], aspects: list[float], width: float, gap: int
+) -> tuple[list[float], float]:
+    """Row heights (px) for one shape, plus the total image height."""
+    heights: list[float] = []
+    cursor = 0
+    for size in shape:
+        span = aspects[cursor : cursor + size]
+        usable = max(1.0, width - gap * (size - 1))
+        heights.append(usable / sum(span))
+        cursor += size
+    total = sum(heights) + gap * (len(shape) - 1)
+    return heights, total
+
+
+def _score(shape: tuple[int, ...], aspects: list[float], width: float, gap: int) -> float:
+    """Lower is better: canvas close to a feed-friendly ratio, cells close in size."""
+    heights, total = _measure(shape, aspects, width, gap)
+    canvas = max(1e-6, width / max(1e-6, total))
+    score = abs(math.log(canvas / TARGET_ASPECT))
+    if canvas > WIDE_ASPECT:
+        score += 0.6 * math.log(canvas / WIDE_ASPECT)
+    areas: list[float] = []
+    cursor = 0
+    for size, height in zip(shape, heights):
+        for aspect in aspects[cursor : cursor + size]:
+            areas.append(aspect * height * height)
+        cursor += size
+    score += AREA_WEIGHT * math.log(max(areas) / max(1e-6, min(areas)))
+    return score
+
+
+def _plan(
+    aspects: list[float], mode: str, rows: int, cols: int, width: float, gap: int
+) -> tuple[int, ...]:
+    """Pick the row shape: a wide frame earns its own row, the rest pair up."""
+    if len(aspects) == 2 and not (mode in ("rows", "cols") and (rows or cols)):
+        # Two images always go side by side: stacking two frames into a 1:2
+        # column is never what a pair of outputs wants.
+        return (2,)
+    best: tuple[float, tuple[int, ...]] | None = None
+    for shape in sorted(_candidates(len(aspects), mode, rows, cols), key=len):
+        score = _score(shape, aspects, width, gap)
+        if best is None or score < best[0]:
+            best = (score, shape)
+    return best[1] if best else tuple(1 for _ in aspects)
 
 
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -158,21 +227,6 @@ def _text_color(fill: tuple[int, ...]) -> tuple[int, ...]:
     return (32, 32, 32) if luma > 140 else (245, 245, 245)
 
 
-def _cells(count, mode, rows, cols, images):
-    """Pick row/column counts and a shared cell size that fits the budget."""
-    rows, cols = _grid(count, mode, rows, cols)
-    # A 4-image selection laid out as 1x4 would make every cell tiny; let the
-    # grid grow when the requested shape cannot hold the count sensibly.
-    while rows * cols < count:
-        cols += 1
-    widest = max(img.width for img in images)
-    tallest = max(img.height for img in images)
-    scale = min(1.0, DEFAULT_CELL_LIMIT / max(widest, tallest))
-    cell_w = max(1, int(widest * scale))
-    cell_h = max(1, int(tallest * scale))
-    return rows, cols, cell_w, cell_h
-
-
 def build_montage(
     items: list[dict[str, Any]],
     *,
@@ -202,34 +256,70 @@ def build_montage(
     if not opened:
         raise ValueError("没有可用的图片。")
 
-    rows, cols, cell_w, cell_h = _cells(
-        len(opened), mode, rows, cols, [img for img, _ in opened]
-    )
     gap = max(0, int(gap))
+    # A sheet wider than the sources only invents soft pixels; allow a modest
+    # upscale so a 3-cell row still reads, and never go past the base width.
+    widest = max(img.width for img, _ in opened)
+    width = float(min(BASE_WIDTH, max(1200, int(widest * 1.5))))
+    aspects = [img.width / max(1, img.height) for img, _ in opened]
+    shape = _plan(aspects, mode, rows, cols, width, gap)
 
-    title_font_size = max(14, min(48, int(cell_w * 0.045))) if titles else 0
-    title_font = _font(title_font_size) if titles else None
+    # "contain" keeps every frame's own proportions, so a slot always matches
+    # its image exactly and nothing is cropped. "cover" first gives each row one
+    # shared shape, which makes a mixed row read as a band and crops the excess.
+    slot_aspects = list(aspects)
+    if fit == "cover":
+        slot_aspects = []
+        cursor = 0
+        for size in shape:
+            mean = sum(aspects[cursor : cursor + size]) / size
+            slot_aspects.extend([mean] * size)
+            cursor += size
+    heights, _ = _measure(shape, slot_aspects, width, gap)
+
+    title_font_size = max(14, min(40, int(width * 0.02))) if titles else 0
     caption_h = int(title_font_size * 1.7) if titles else 0
-
-    main_font_size = max(20, min(72, int((cols * cell_w) * 0.035))) if main_title else 0
-    main_font = _font(main_font_size) if main_title else None
+    main_font_size = max(20, min(64, int(width * 0.03))) if main_title else 0
     main_h = int(main_font_size * 1.9) if main_title else 0
 
-    total_w = cols * cell_w + gap * (cols + 1)
-    total_h = rows * (cell_h + caption_h) + gap * (rows + 1) + main_h
+    total_w = width + gap * 2
+    total_h = (
+        gap * 2
+        + main_h
+        + sum(heights)
+        + caption_h * len(heights)
+        + gap * (len(heights) - 1)
+    )
 
     # Budget: shrink the whole sheet uniformly rather than refuse the job.
-    if total_w * total_h > MAX_CANVAS_PIXELS:
-        shrink = math.sqrt(MAX_CANVAS_PIXELS / float(total_w * total_h))
-        cell_w = max(1, int(cell_w * shrink))
-        cell_h = max(1, int(cell_h * shrink))
+    shrink = 1.0
+    if total_h > MAX_HEIGHT:
+        shrink = MAX_HEIGHT / total_h
+    if total_w * total_h * shrink * shrink > MAX_CANVAS_PIXELS:
+        shrink = min(shrink, math.sqrt(MAX_CANVAS_PIXELS / (total_w * total_h)))
+    if shrink < 1.0:
+        width *= shrink
+        heights = [height * shrink for height in heights]
         caption_h = int(caption_h * shrink)
         main_h = int(main_h * shrink)
-        title_font = _font(max(10, int(title_font_size * shrink))) if titles else None
-        main_font = _font(max(12, int(main_font_size * shrink))) if main_title else None
-        total_w = cols * cell_w + gap * (cols + 1)
-        total_h = rows * (cell_h + caption_h) + gap * (rows + 1) + main_h
+        title_font_size = max(10, int(title_font_size * shrink)) if titles else 0
+        main_font_size = max(12, int(main_font_size * shrink)) if main_title else 0
+        caption_h = int(title_font_size * 1.7) if titles else 0
         notes.append("已按画布上限等比缩小。")
+
+    title_font = _font(title_font_size) if titles else None
+    main_font = _font(main_font_size) if main_title else None
+
+    content_w = max(1, int(round(width)))
+    row_heights = [max(1, int(round(height))) for height in heights]
+    total_w = content_w + gap * 2
+    total_h = (
+        gap * 2
+        + main_h
+        + sum(row_heights)
+        + caption_h * len(row_heights)
+        + gap * (len(row_heights) - 1)
+    )
 
     fill, mode_name = _parse_background(background, transparent)
     ink = _text_color(fill) if mode_name == "RGB" else (32, 32, 32)
@@ -238,50 +328,64 @@ def build_montage(
 
     if main_title and main_font is not None:
         text = _elide(draw, main_title, main_font, total_w - gap * 2)
-        width = draw.textlength(text, font=main_font)
+        text_w = draw.textlength(text, font=main_font)
         draw.text(
-            ((total_w - width) / 2, gap + (main_h - main_font_size) / 2),
+            ((total_w - text_w) / 2, gap + (main_h - main_font_size) / 2),
             text,
             font=main_font,
             fill=ink,
         )
 
-    for index, (img, title) in enumerate(opened):
-        row, col = divmod(index, cols)
-        cell_x = gap + col * (cell_w + gap)
-        cell_y = gap + main_h + row * (cell_h + caption_h + gap)
-        box_w, box_h = cell_w, cell_h
+    right_edge = gap + content_w
+    cursor = 0
+    y = gap + main_h
+    for size, row_h in zip(shape, row_heights):
+        x = gap
+        for position in range(size):
+            index = cursor + position
+            img, title = opened[index]
+            if position == size - 1:
+                box_w = max(1, right_edge - x)
+            else:
+                box_w = max(1, int(round(slot_aspects[index] * row_h)))
+            box_h = row_h
 
-        if fit == "cover":
-            ratio = max(box_w / img.width, box_h / img.height)
-        else:
-            ratio = min(box_w / img.width, box_h / img.height)
-        new_w = max(1, int(img.width * ratio))
-        new_h = max(1, int(img.height * ratio))
-        resized = img.resize((new_w, new_h), Image.LANCZOS)
-        offset_x = cell_x + (box_w - new_w) // 2
-        offset_y = cell_y + (box_h - new_h) // 2
-        if fit == "cover":
-            # Crop the overflow inside the cell bounds.
-            left = max(0, (new_w - box_w) // 2)
-            top = max(0, (new_h - box_h) // 2)
-            resized = resized.crop((left, top, left + box_w, top + box_h))
-            offset_x, offset_y = cell_x, cell_y
-        if mode_name == "RGBA" and resized.mode != "RGBA":
-            resized = resized.convert("RGBA")
-        if mode_name == "RGB" and resized.mode == "RGBA":
-            resized = resized.convert("RGB")
-        sheet.paste(resized, (offset_x, offset_y), resized if resized.mode == "RGBA" else None)
-
-        if titles and caption_h and title_font is not None:
-            text = _elide(draw, title, title_font, cell_w - 8)
-            width = draw.textlength(text, font=title_font)
-            draw.text(
-                (cell_x + (cell_w - width) / 2, cell_y + box_h + (caption_h - title_font_size) / 2),
-                text,
-                font=title_font,
-                fill=ink,
+            if fit == "cover":
+                ratio = max(box_w / img.width, box_h / img.height)
+            else:
+                ratio = min(box_w / img.width, box_h / img.height)
+            new_w = max(1, int(round(img.width * ratio)))
+            new_h = max(1, int(round(img.height * ratio)))
+            resized = img.resize((new_w, new_h), Image.LANCZOS)
+            offset_x = x + (box_w - new_w) // 2
+            offset_y = y + (box_h - new_h) // 2
+            if fit == "cover":
+                left = max(0, (new_w - box_w) // 2)
+                top = max(0, (new_h - box_h) // 2)
+                resized = resized.crop((left, top, left + box_w, top + box_h))
+                offset_x, offset_y = x, y
+            if mode_name == "RGBA" and resized.mode != "RGBA":
+                resized = resized.convert("RGBA")
+            if mode_name == "RGB" and resized.mode == "RGBA":
+                resized = resized.convert("RGB")
+            sheet.paste(
+                resized,
+                (offset_x, offset_y),
+                resized if resized.mode == "RGBA" else None,
             )
+
+            if titles and caption_h and title_font is not None:
+                text = _elide(draw, title, title_font, box_w - 8)
+                text_w = draw.textlength(text, font=title_font)
+                draw.text(
+                    (x + (box_w - text_w) / 2, y + box_h + (caption_h - title_font_size) / 2),
+                    text,
+                    font=title_font,
+                    fill=ink,
+                )
+            x += box_w + gap
+        cursor += size
+        y += row_h + caption_h + gap
 
     return sheet, notes
 
