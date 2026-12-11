@@ -2798,10 +2798,16 @@
 
 .waxa-stitch-clip-head {
     display: flex;
-    align-items: baseline;
-    justify-content: space-between;
+    align-items: center;
     gap: 6px;
     min-width: 0;
+    min-height: 20px;
+    cursor: grab;
+    touch-action: none;
+}
+
+.waxa-stitch-clip-head:active {
+    cursor: grabbing;
 }
 
 .waxa-stitch-order {
@@ -2815,6 +2821,46 @@
     line-height: 15px;
     text-align: center;
     font-variant-numeric: tabular-nums;
+}
+
+.waxa-stitch-remove {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    margin-left: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: rgb(255 255 255 / 0.4);
+    font-size: 12px;
+    line-height: 15px;
+    cursor: pointer;
+}
+
+.waxa-stitch-remove:hover {
+    background: rgb(255 120 120 / 0.2);
+    color: #ffb3b3;
+}
+
+/* A button the same height as a clip, sitting where the film ends. */
+.waxa-stitch-add {
+    flex: 0 0 auto;
+    width: 96px;
+    min-height: 62px;
+    padding: 0 6px;
+    border: 1px dashed rgb(255 255 255 / 0.22);
+    border-radius: 6px;
+    background: transparent;
+    color: rgb(255 255 255 / 0.5);
+    font-size: 11px;
+    line-height: 1.3;
+    cursor: pointer;
+}
+
+.waxa-stitch-add:hover {
+    border-color: var(--waxa-accent, #008e59);
+    color: rgb(255 255 255 / 0.85);
 }
 
 .waxa-stitch-timing {
@@ -2839,12 +2885,13 @@
     );
     background-color: rgb(0 0 0 / 0.35);
     overflow: hidden;
-    cursor: grab;
+    /* The scrub surface: press and move sideways to walk the playhead. */
+    cursor: ew-resize;
     touch-action: none;
 }
 
 .waxa-stitch-clip-body:active {
-    cursor: grabbing;
+    cursor: ew-resize;
 }
 
 .waxa-stitch-range {
@@ -2959,6 +3006,147 @@
     display: none;
 }
 
+/* Four short choices, two per row: full-width selects were mostly empty space
+   and pushed the canvas readout (the thing you actually watch) off screen. */
+.waxa-stitch-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+}
+
+.waxa-stitch-form .waxa-assets-field {
+    min-width: 0;
+}
+
+.waxa-stitch-form .waxa-assets-select {
+    width: 100%;
+}
+
+.waxa-stitch-form .waxa-assets-checkrow {
+    min-height: 30px;
+}
+
+.waxa-stitch-fpshint {
+    margin: -4px 0 0;
+}
+
+/* ------------------------------------------------------------ add picker */
+
+.waxa-stitch-picker {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgb(0 0 0 / 0.55);
+}
+
+.waxa-stitch-picker[hidden] {
+    display: none;
+}
+
+.waxa-stitch-pickerbox {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: min(760px, 100%);
+    max-height: 100%;
+    padding: 14px;
+    border-radius: 12px;
+    background: var(--comfy-menu-bg, #202020);
+    border: 1px solid rgb(255 255 255 / 0.1);
+}
+
+.waxa-stitch-pickerhead {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    color: rgb(255 255 255 / 0.65);
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+.waxa-stitch-pickerhead strong {
+    flex: 1 1 auto;
+    font-weight: 500;
+}
+
+.waxa-stitch-pickersearch {
+    width: 100%;
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid rgb(255 255 255 / 0.12);
+    border-radius: 8px;
+    background: rgb(0 0 0 / 0.3);
+    color: inherit;
+    font-size: 13px;
+}
+
+.waxa-stitch-pickergrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: 8px;
+    overflow-y: auto;
+    min-height: 80px;
+}
+
+.waxa-stitch-pick {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: rgb(255 255 255 / 0.04);
+    color: inherit;
+    cursor: pointer;
+    text-align: left;
+}
+
+.waxa-stitch-pick:hover {
+    background: rgb(255 255 255 / 0.09);
+}
+
+.waxa-stitch-pick.is-picked {
+    border-color: var(--waxa-accent, #008e59);
+    background: rgb(0 142 89 / 0.18);
+}
+
+.waxa-stitch-pick.is-present {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.waxa-stitch-pickmedia {
+    width: 100%;
+    height: 62px;
+    border-radius: 5px;
+    background: #000;
+    object-fit: cover;
+}
+
+.waxa-stitch-pickname {
+    font-size: 10px;
+    color: rgb(255 255 255 / 0.6);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.waxa-stitch-pickempty {
+    margin: 0;
+    padding: 14px 2px;
+    color: rgb(255 255 255 / 0.4);
+    font-size: 11px;
+}
+
+.waxa-stitch-pickerfoot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
 .waxa-stitch-canvas {
     padding: 8px 10px;
     border-radius: 8px;
@@ -3049,8 +3237,42 @@
         height: 52px;
     }
 
+    /* Thumb-sized: this row is a drag handle, not a caption. */
+    .waxa-stitch-clip-head {
+        min-height: 26px;
+    }
+
+    .waxa-stitch-remove {
+        width: 20px;
+        height: 20px;
+        font-size: 14px;
+        line-height: 20px;
+    }
+
     .waxa-stitch-name {
         display: none;
+    }
+
+    .waxa-stitch-add {
+        width: 84px;
+        min-height: 52px;
+    }
+
+    /* Still two per row: four short choices do not need four rows on a phone. */
+    .waxa-stitch-form {
+        gap: 8px;
+    }
+
+    .waxa-stitch-picker {
+        padding: 10px;
+    }
+
+    .waxa-stitch-pickergrid {
+        grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    }
+
+    .waxa-stitch-pickmedia {
+        height: 54px;
     }
 
     .waxa-assets-modal.waxa-assets-stitch .waxa-assets-footer {
