@@ -12,12 +12,21 @@ if (!STANDALONE) {
 }
 
 const api = {
-    fetchApi: (path, options) =>
-        comfyApi?.fetchApi
-            ? comfyApi.fetchApi(path, options)
-            : window.fetch(`/api${path}`, options),
-    apiURL: (path) =>
-        comfyApi?.apiURL ? comfyApi.apiURL(path) : `/api${path}`,
+    fetchApi: (path, options) => {
+        if (comfyApi?.fetchApi) return comfyApi.fetchApi(path, options);
+        const url = String(path ?? "");
+        // Server-provided paths sometimes arrive already prefixed with /api.
+        return window.fetch(
+            url.startsWith("/api") ? url : `/api${url}`,
+            options,
+        );
+    },
+    apiURL: (path) => {
+        if (comfyApi?.apiURL) return comfyApi.apiURL(path);
+        const url = String(path ?? "");
+        if (/^https?:\/\//i.test(url)) return url;
+        return url.startsWith("/api") ? url : `/api${url}`;
+    },
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
@@ -2803,17 +2812,13 @@ async function openOrganizeDialog() {
     });
 }
 
-// The standalone window is a normal tab named "waxa-assets-window". The name
-// survives a refresh even when ComfyUI's router rewrites the query string,
-// which is what keeps the page from falling back to the default workspace.
-const STANDALONE_WINDOW_NAME = "waxa-assets-window";
-
+// The legacy in-ComfyUI standalone view is exactly /?waxa=assets - nothing
+// else may opt a tab into it. A sessionStorage flag and a window name used to
+// as well, but both leak: new tabs inherit a copy of the opener's storage and a
+// tab keeps its name across navigations, so a normal workspace tab could get
+// dragged back into the manager and become unusable.
 function standaloneRequested() {
-    if (window.name === STANDALONE_WINDOW_NAME) return true;
-    if (new URLSearchParams(window.location.search).get("waxa") === "assets") {
-        return true;
-    }
-    return sessionStorage.getItem("waxa-standalone") === "1";
+    return new URLSearchParams(window.location.search).get("waxa") === "assets";
 }
 
 /** Give the standalone tab its own title, tab icon and address. */
@@ -2837,7 +2842,6 @@ function applyStandaloneShell() {
         document.head.append(icon);
     }
     icon.href = href;
-    sessionStorage.setItem("waxa-standalone", "1");
     // The dedicated page keeps its own address; only the in-ComfyUI view needs
     // the query string pinned so a refresh reopens it after the router strips it.
     if (new URLSearchParams(window.location.search).get("waxa") === "assets") {
@@ -2994,6 +2998,13 @@ if (app) {
         name: EXTENSION_NAME,
         async setup() {
             console.info(`[waxa-assets] v${PLUGIN_VERSION} loaded`);
+            try {
+                // Written by 0.3.2 to keep a standalone tab standalone; it also
+                // survived into ordinary tabs and hijacked them, so drop it.
+                sessionStorage.removeItem("waxa-standalone");
+            } catch {
+                // Storage disabled.
+            }
             const stylesheet = document.createElement("link");
             stylesheet.rel = "stylesheet";
             stylesheet.href = new URL("./waxa_assets_v025.css", import.meta.url).href;
