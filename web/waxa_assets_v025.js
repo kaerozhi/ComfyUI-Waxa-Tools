@@ -2,7 +2,7 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.3.1";
+const PLUGIN_VERSION = "0.3.2";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -18,7 +18,9 @@ const STRINGS = {
         tags: "标签",
         apply: "筛选",
         tagPlaceholder: "标签，例如 portrait",
-        resultsTitle: "Waxa 资产筛选",
+        resultsTitle: "Waxa 资产管理器",
+        moreFilters: "排序 / 筛选",
+        compactFilters: "筛选面板",
         resultsHint: "按评分、标签、元数据与工作流检索全库，可按时间 / 名称 / 评分排序",
         loading: "加载中…",
         empty: "没有匹配的资产",
@@ -112,10 +114,16 @@ const STRINGS = {
         menuNoWorkflow: "这张图没有内嵌工作流",
         menuCopyPrompt: "复制提示词",
         menuExportWorkflow: "导出工作流",
-        menuDelete: "删除",
+        menuDelete: "移除资产记录",
+        menuDeleteFile: "删除（含磁盘文件）",
         copyPromptEmpty: "这张图没有可读取的提示词",
         exportEmpty: "这张图没有可导出的工作流",
         deleteConfirm: "确定删除这个资产？只移除资产记录，磁盘文件保留。",
+        deleteFileConfirm:
+            "确定删除这个资产并同时删除磁盘文件？文件会被永久删除，无法撤销。",
+        deleteFileShared:
+            "资产记录已删除，但同一文件还有其他资产引用，磁盘文件已保留。",
+        deleteFileFailed: "资产记录已删除，但磁盘文件删除失败：{reason}",
         deleteDone: "已删除",
         genTitle: "生成数据",
         genCopyAll: "复制全部",
@@ -159,7 +167,9 @@ const STRINGS = {
         tags: "Tags",
         apply: "Filter",
         tagPlaceholder: "Tag, e.g. portrait",
-        resultsTitle: "Waxa asset filter",
+        resultsTitle: "Waxa Assets Manager",
+        moreFilters: "Sort / filter",
+        compactFilters: "Filter panel",
         resultsHint:
             "Search the full library by rating, tags, metadata and workflow; sort by time, name or rating",
         loading: "Loading…",
@@ -255,10 +265,16 @@ const STRINGS = {
         menuNoWorkflow: "This image has no embedded workflow",
         menuCopyPrompt: "Copy prompt",
         menuExportWorkflow: "Export workflow",
-        menuDelete: "Delete",
+        menuDelete: "Remove from library",
+        menuDeleteFile: "Delete (file on disk too)",
         copyPromptEmpty: "No prompt found in this image",
         exportEmpty: "No workflow to export",
         deleteConfirm: "Delete this asset? Only the asset record is removed; the file stays on disk.",
+        deleteFileConfirm:
+            "Delete this asset and its file on disk? The file is removed permanently and cannot be recovered.",
+        deleteFileShared:
+            "Asset record deleted, but other assets still reference the same file, so it stays on disk.",
+        deleteFileFailed: "Asset record deleted, but the file could not be removed: {reason}",
         deleteDone: "Deleted",
         genTitle: "Generation data",
         genCopyAll: "Copy all",
@@ -585,10 +601,17 @@ function previewUrl(asset) {
     return "";
 }
 
+function paintStars(wrap, rating) {
+    const value = Number(rating) || 0;
+    wrap.dataset.rating = String(value);
+    [...wrap.children].forEach((button, index) => {
+        button.classList.toggle("is-on", index < value);
+    });
+}
+
 function buildStars(assetId, rating, onChange) {
     const wrap = element("div", "waxa-assets-stars");
     wrap.dataset.assetId = assetId;
-    wrap.dataset.rating = String(rating || 0);
     for (let index = 1; index <= 5; index += 1) {
         const button = element(
             "button",
@@ -607,7 +630,23 @@ function buildStars(assetId, rating, onChange) {
         });
         wrap.append(button);
     }
+    wrap.dataset.rating = String(rating || 0);
     return wrap;
+}
+
+/**
+ * Repaint the result-grid stars for one asset.
+ *
+ * ``updateCardWidgets`` only reaches ComfyUI's native card overlays; the tiles
+ * this extension renders carry their own star row, so they have to be painted
+ * separately or a click looks like it did nothing until the next refetch.
+ */
+function updateTileStars(current, assetId, rating) {
+    if (!current?.grid) return;
+    const wrap = current.grid.querySelector(
+        `.waxa-assets-tile[data-asset-id="${assetId}"] .waxa-assets-stars`,
+    );
+    if (wrap) paintStars(wrap, rating);
 }
 
 function rebuildCardStars(overlay, assetId, rating) {
@@ -683,6 +722,7 @@ async function changeRating(assetId, nextRating) {
         state.cache.set(assetId, asset);
 
         updateCardWidgets(assetId, nextRating);
+        updateTileStars(state.results, assetId, nextRating);
         if (state.results) {
             // Keep the tile data in sync without rebuilding the whole grid.
             const tile = state.results.items?.find(
@@ -709,7 +749,10 @@ async function changeRating(assetId, nextRating) {
         // A partial write (metadata saved, tag rejected) leaves the card out of
         // sync with the server; re-read it so the stars show the truth.
         const fresh = await loadAsset(assetId, true);
-        if (fresh) updateCardWidgets(assetId, ratingOf(fresh));
+        if (fresh) {
+            updateCardWidgets(assetId, ratingOf(fresh));
+            updateTileStars(state.results, assetId, ratingOf(fresh));
+        }
     } finally {
         state.ratingBusy.delete(assetId);
     }
@@ -1124,17 +1167,31 @@ async function exportWorkflow(asset) {
     toast("success", T.menuExportWorkflow, link.download);
 }
 
-async function deleteAsset(asset, current) {
-    if (!window.confirm(T.deleteConfirm)) return;
+async function deleteAsset(asset, current, deleteFile = false) {
+    if (!window.confirm(deleteFile ? T.deleteFileConfirm : T.deleteConfirm)) return;
     try {
-        const response = await api.fetchApi(
-            `/assets/${encodeURIComponent(asset.id)}`,
-            { method: "DELETE" },
-        );
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const result = await apiJson("/waxa/assets/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: asset.id, delete_file: deleteFile }),
+        });
         state.meta.delete(asset.id);
         state.cache.delete(asset.id);
-        toast("success", T.deleteDone, asset.name || "");
+        if (deleteFile && !result.file_removed) {
+            if (result.reason === "content_shared") {
+                toast("warning", T.deleteDone, T.deleteFileShared);
+            } else if (result.reason) {
+                toast(
+                    "warning",
+                    T.deleteDone,
+                    T.deleteFileFailed.replace("{reason}", String(result.reason)),
+                );
+            } else {
+                toast("success", T.deleteDone, asset.name || "");
+            }
+        } else {
+            toast("success", T.deleteDone, asset.name || "");
+        }
         void current?.reload?.(true);
     } catch (error) {
         toast("error", T.menuDelete, error.message || String(error));
@@ -1518,8 +1575,10 @@ function openCardMenu(event, current, index, tile) {
     add(T.copy, () => void copyName(asset));
     add(T.tags, () => void openTagEditor(asset.id));
     separator();
-    add(T.menuDelete, () => void deleteAsset(asset, current));
+    add(T.menuDelete, () => void deleteAsset(asset, current, false));
+    add(T.menuDeleteFile, () => void deleteAsset(asset, current, true));
     menu.lastChild.classList.add("is-danger");
+    menu.lastChild.previousElementSibling?.classList.add("is-danger");
 
     document.body.append(menu);
     const rect = menu.getBoundingClientRect();
@@ -1825,6 +1884,88 @@ async function openResults(options = {}) {
         folderButton,
     );
     toolbar.append(searchGroup, filterGroup);
+
+    // Narrow windows: the four selects plus the action chips cannot fit on one
+    // row, and squeezing them made the groups overlap. Below the threshold the
+    // sort/filter controls move into a dropdown panel, one labelled row each.
+    const compactWrap = element("div", "waxa-assets-compactwrap");
+    const compactButton = element("button", "waxa-assets-chip", T.moreFilters);
+    compactButton.type = "button";
+    compactButton.setAttribute("aria-expanded", "false");
+    const compactPanel = element(
+        "div",
+        "waxa-assets-compactpanel",
+    );
+    compactPanel.hidden = true;
+    compactWrap.append(compactButton, compactPanel);
+    const toolbarActions = element("div", "waxa-assets-compact-actions");
+    toolbarActions.append(refresh, organizeButton, folderButton);
+    toolbar.append(compactWrap);
+
+    const WIDE_ORDER = [
+        sortSelect,
+        ratingSelect,
+        sourceSelect,
+        typeSelect,
+        filterWrap,
+        refresh,
+        toolbarDivider,
+        organizeButton,
+        folderButton,
+    ];
+    const COMPACT_ROWS = [
+        [T.labelSort, () => sortSelect],
+        [T.labelRating, () => ratingSelect],
+        [T.labelSource, () => sourceSelect],
+        [T.labelType, () => typeSelect],
+        ["", () => toolbarActions],
+    ];
+
+    let compactMode = false;
+    const setCompactToolbar = (compact) => {
+        if (compact === compactMode) return;
+        compactMode = compact;
+        toolbar.classList.toggle("is-compact", compact);
+        compactWrap.hidden = !compact;
+        filterGroup.hidden = compact;
+        if (compact) {
+            compactPanel.replaceChildren();
+            for (const [label, node] of COMPACT_ROWS) {
+                const row = element("div", "waxa-assets-compact-row");
+                if (label) {
+                    row.append(element("span", "waxa-assets-compact-label", label));
+                }
+                row.append(node());
+                compactPanel.append(row);
+            }
+            // The filter popover is taller than the panel's scroll box, so the
+            // chip stays in the toolbar and only the selects move inside.
+            toolbar.insertBefore(filterWrap, compactWrap);
+        } else {
+            compactPanel.hidden = true;
+            compactPanel.replaceChildren();
+            for (const node of WIDE_ORDER) filterGroup.append(node);
+        }
+    };
+
+    compactButton.addEventListener("click", (event) => {
+        stop(event);
+        compactPanel.hidden = !compactPanel.hidden;
+        compactButton.setAttribute(
+            "aria-expanded",
+            compactPanel.hidden ? "false" : "true",
+        );
+        compactButton.classList.toggle("is-active", !compactPanel.hidden);
+    });
+
+    // Measure the toolbar itself: the modal is capped at 1080px while the
+    // standalone tab is full width, so viewport media queries would be wrong.
+    const TOOLBAR_WIDE_MIN = 1180;
+    const resizeObserver = new ResizeObserver(() => {
+        setCompactToolbar(toolbar.clientWidth < TOOLBAR_WIDE_MIN);
+    });
+    resizeObserver.observe(toolbar);
+
     searchButton.addEventListener("click", () => runFilters());
 
     const status = element("div", "waxa-assets-status");
@@ -1889,6 +2030,8 @@ async function openResults(options = {}) {
         cleanup: null,
     };
     state.results = current;
+    current.compact = compactMode;
+    setCompactToolbar(toolbar.clientWidth < TOOLBAR_WIDE_MIN);
 
     const updateFilterBadge = () => {
         let count = 0;
@@ -1992,6 +2135,11 @@ async function openResults(options = {}) {
         if (!popover.hidden && !filterWrap.contains(event.target)) {
             popover.hidden = true;
         }
+        if (!compactPanel.hidden && !compactWrap.contains(event.target)) {
+            compactPanel.hidden = true;
+            compactButton.classList.remove("is-active");
+            compactButton.setAttribute("aria-expanded", "false");
+        }
         if (state.cardMenu && !event.target.closest(".waxa-assets-menu")) {
             closeCardMenu();
         }
@@ -1999,6 +2147,7 @@ async function openResults(options = {}) {
     document.addEventListener("pointerdown", onDocDown, true);
     current.cleanup = () => {
         document.removeEventListener("pointerdown", onDocDown, true);
+        resizeObserver.disconnect();
         closeCardMenu();
     };
 
@@ -2280,6 +2429,12 @@ async function openResults(options = {}) {
             popover.hidden = true;
             return;
         }
+        if (!compactPanel.hidden) {
+            compactPanel.hidden = true;
+            compactButton.classList.remove("is-active");
+            compactButton.setAttribute("aria-expanded", "false");
+            return;
+        }
         event.stopPropagation();
         closeResults();
     };
@@ -2532,13 +2687,69 @@ async function openOrganizeDialog() {
     });
 }
 
+// The standalone window is a normal tab named "waxa-assets-window". The name
+// survives a refresh even when ComfyUI's router rewrites the query string,
+// which is what keeps the page from falling back to the default workspace.
+const STANDALONE_WINDOW_NAME = "waxa-assets-window";
+
+function standaloneRequested() {
+    if (window.name === STANDALONE_WINDOW_NAME) return true;
+    if (new URLSearchParams(window.location.search).get("waxa") === "assets") {
+        return true;
+    }
+    return sessionStorage.getItem("waxa-standalone") === "1";
+}
+
+/** Give the standalone tab its own title, tab icon and address. */
+function applyStandaloneShell() {
+    document.title = T.resultsTitle;
+    const href =
+        "data:image/svg+xml," +
+        encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" ' +
+                'stroke="#5b9dff" stroke-width="1.6" stroke-linejoin="round">' +
+                '<rect x="1.5" y="1.5" width="5.4" height="5.4" rx="1.2"/>' +
+                '<rect x="9.1" y="1.5" width="5.4" height="5.4" rx="1.2"/>' +
+                '<rect x="1.5" y="9.1" width="5.4" height="5.4" rx="1.2"/>' +
+                '<rect x="9.1" y="9.1" width="5.4" height="5.4" rx="1.2"/></svg>',
+        );
+    let icon = document.querySelector('link[data-waxa-standalone-icon="1"]');
+    if (!icon) {
+        icon = document.createElement("link");
+        icon.rel = "icon";
+        icon.dataset.waxaStandaloneIcon = "1";
+        document.head.append(icon);
+    }
+    icon.href = href;
+    sessionStorage.setItem("waxa-standalone", "1");
+    // Keep ?waxa=assets in the address bar so a refresh reopens this view even
+    // if the SPA router stripped it a moment earlier.
+    try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.get("waxa") !== "assets") {
+            url.searchParams.set("waxa", "assets");
+            history.replaceState(history.state, "", url);
+        }
+    } catch {
+        // History API unavailable: the window name still covers refresh.
+    }
+}
+
 function openStandaloneWindow() {
     const url = `${window.location.pathname}?waxa=assets`;
-    const win = window.open(url, "waxa-assets-window", "width=1500,height=950");
+    // No size/feature string: that produced a chrome-less popup with only an
+    // address bar. A plain window.open gives a normal browser tab.
+    const win = window.open(url, STANDALONE_WINDOW_NAME);
     if (!win) {
         // Popup blocked: fall back to the in-page view instead of doing nothing.
         toast("warning", T.popout, T.popoutBlocked);
         void openResults({});
+        return;
+    }
+    try {
+        win.focus();
+    } catch {
+        // Focusing a tab opened by a background gesture may be refused.
     }
 }
 
@@ -2648,13 +2859,21 @@ app.registerExtension({
         installHooks();
         const enabled = await checkAssets();
         void loadPendingWorkflow();
+        const standalone = standaloneRequested();
+        if (standalone) {
+            applyStandaloneShell();
+            // The SPA router may rewrite the address right after boot; re-apply
+            // once the dust settles so a refresh keeps opening this view.
+            window.setTimeout(applyStandaloneShell, 800);
+        }
         if (enabled) {
             scheduleScan();
             void watchFirstScan();
-            // /?waxa=assets turns the page into a dedicated asset window.
-            if (new URLSearchParams(window.location.search).get("waxa") === "assets") {
-                void openResults({ standalone: true });
-            }
+            // A named tab or /?waxa=assets turns the page into the dedicated
+            // asset manager; refresh keeps both.
+            if (standalone) void openResults({ standalone: true });
+        } else if (standalone) {
+            showAssetsUnavailable();
         }
     },
 });

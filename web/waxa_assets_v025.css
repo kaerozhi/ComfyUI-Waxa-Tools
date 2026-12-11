@@ -282,6 +282,7 @@
 /* ---------- toolbar ---------- */
 
 .waxa-assets-toolbar {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -294,8 +295,10 @@
     flex-wrap: nowrap;
     align-items: center;
     gap: 6px;
-    overflow-x: auto;
-    scrollbar-width: thin;
+    /* No scrolling here: the filter popover is absolutely positioned inside
+       the toolbar and would be clipped by an overflow container. Narrow
+       windows switch to the compact dropdown instead. */
+    overflow: visible;
 }
 
 .waxa-assets-toolbar-row {
@@ -1255,6 +1258,81 @@
     flex: 0 0 auto;
     flex-wrap: nowrap;
     margin-left: auto;
+}
+
+.waxa-assets-filtergroup[hidden] {
+    display: none;
+}
+
+/* ---------- narrow toolbar: sort/filter moves into a dropdown ---------- */
+
+.waxa-assets-compactwrap {
+    position: relative;
+    flex: 0 0 auto;
+    margin-left: auto;
+}
+
+.waxa-assets-compactwrap[hidden] {
+    display: none;
+}
+
+.waxa-assets-compactpanel {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: min(320px, calc(100vw - 48px));
+    max-height: min(70vh, 560px);
+    padding: 8px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 10px;
+    background: var(--comfy-menu-bg, #202020);
+    box-shadow: 0 16px 40px rgb(0 0 0 / 0.5);
+    overflow-y: auto;
+}
+
+.waxa-assets-compactpanel[hidden] {
+    display: none;
+}
+
+.waxa-assets-compact-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 34px;
+    padding: 2px 4px;
+}
+
+.waxa-assets-compact-label {
+    flex: 0 0 62px;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.waxa-assets-compact-row .waxa-assets-select {
+    flex: 1 1 auto;
+    max-width: none;
+    width: 100%;
+}
+
+.waxa-assets-compact-row > .waxa-assets-filterwrap {
+    flex: 1 1 auto;
+}
+
+.waxa-assets-compact-row .waxa-assets-chip {
+    flex: 1 1 auto;
+    justify-content: center;
+}
+
+.waxa-assets-compact-actions {
+    display: flex;
+    flex: 1 1 auto;
+    gap: 6px;
+    flex-wrap: wrap;
 }
 
 .waxa-assets-menu-sep {
