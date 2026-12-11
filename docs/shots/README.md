@@ -13,6 +13,8 @@ README 里的图片都在这个目录，文件名与下表的对应关系不要�
 | `09-organize.png` | 自动整理设置 | 模板输入框、延迟分钟数、保护目录 |
 | `10-model-name.png` | Model Name Extractor | UNet loader → 模型名提取 → 保存图像 的接线 |
 | `11-rightclick.png` | 卡片右键菜单 | 「设计初衷」一节的全景图：预览 / 取提示词 / 工作流 / 发布 / 上传 / 删除 |
+| `12-image-stitching.png` | 拼图设置窗口 | 布局 / 长边 / 外边框 / 间隙 / 背景 / 填充 / 主标题 全部可见 |
+| `13-image-stitching-example.jpg` | 拼图成品 | 两张竖图在上、最宽的一张独占下排并铺满整宽；只存 JPG，原 PNG 不入库 |
 
 另外可补但正文暂未使用的一张：
 
