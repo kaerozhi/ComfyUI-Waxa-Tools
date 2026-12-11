@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.5.2";
+const PLUGIN_VERSION = "0.5.3";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -147,7 +147,7 @@ const STRINGS = {
         scanDone: "历史资产扫描完成",
         scanCount: "已入库 {n} 个",
         scanning: "后台扫描中… 已入库 {n} 个",
-        searchPlaceholder: "按文件名搜索",
+        searchPlaceholder: "搜索文件名、标签、标题、描述",
         searchTagPlaceholder: "按标签搜索",
         sortGeneratedDesc: "生成时间 ↓",
         sortGeneratedAsc: "生成时间 ↑",
@@ -210,11 +210,11 @@ const STRINGS = {
         workflowSent: "已发送到 ComfyUI 页面",
         menuCopyPrompt: "复制提示词",
         menuExportWorkflow: "导出工作流",
-        menuDelete: "移除资产记录",
+        menuDelete: "归档",
         menuDeleteFile: "删除（含磁盘文件）",
         copyPromptEmpty: "这张图没有可读取的提示词",
         exportEmpty: "这张图没有可导出的工作流",
-        deleteConfirm: "确定删除这个资产？只移除资产记录，磁盘文件保留。",
+        deleteConfirm: "确定归档这个资产？只从资产管理器移除这一条记录，磁盘文件保留。",
         deleteFileConfirm:
             "确定删除这个资产并同时删除磁盘文件？文件会被永久删除，无法撤销。",
         deleteFileShared:
@@ -253,6 +253,7 @@ const STRINGS = {
         organizeOff: "自动整理未启用",
         menuPublish: "发布到 CivitAI…",
         menuQuickPublish: "快速发布到 CivitAI",
+        quickPublishHint: "用已保存的标题、描述和标签直接发布，不打开编辑窗口",
         audioLabel: "音频",
         selectTile: "选择（Shift 连选）",
         batchSelected: "已选 {n} 项",
@@ -261,9 +262,9 @@ const STRINGS = {
         batchTagPlaceholder: "添加标签，逗号分隔",
         batchTagAdd: "加标签",
         batchTagsDone: "已给 {n} 个资产加上标签",
-        batchRemove: "移除记录",
+        batchRemove: "归档",
         batchDeleteFile: "删除（含文件）",
-        batchRemoveConfirm: "移除选中的 {n} 个资产记录？磁盘文件保留。",
+        batchRemoveConfirm: "归档选中的 {n} 个资产？只移除资产记录，磁盘文件保留。",
         batchDeleteConfirm:
             "删除选中的 {n} 个资产及其磁盘文件？文件会被永久删除，无法撤销。",
         batchClear: "取消选择",
@@ -315,7 +316,7 @@ const STRINGS = {
         lbArchive: "归档",
         lbDelete: "删除",
         publishMissing: "发布入口没加载（Civitai 模块未就绪）",
-        archived: "已从资产管理器移除",
+        archived: "已归档",
     },
     en: {
         filter: "Waxa filter",
@@ -416,7 +417,7 @@ const STRINGS = {
         scanDone: "Asset scan finished",
         scanCount: "{n} assets indexed",
         scanning: "Scanning… {n} indexed",
-        searchPlaceholder: "Search by filename",
+        searchPlaceholder: "Search names, tags, titles, descriptions",
         searchTagPlaceholder: "Search by tag",
         sortGeneratedDesc: "Newest file",
         sortGeneratedAsc: "Oldest file",
@@ -480,11 +481,12 @@ const STRINGS = {
         workflowSent: "Sent to the ComfyUI tab",
         menuCopyPrompt: "Copy prompt",
         menuExportWorkflow: "Export workflow",
-        menuDelete: "Remove from library",
+        menuDelete: "Archive",
         menuDeleteFile: "Delete (file on disk too)",
         copyPromptEmpty: "No prompt found in this image",
         exportEmpty: "No workflow to export",
-        deleteConfirm: "Delete this asset? Only the asset record is removed; the file stays on disk.",
+        deleteConfirm:
+            "Archive this asset? Only the record is removed from the manager; the file stays on disk.",
         deleteFileConfirm:
             "Delete this asset and its file on disk? The file is removed permanently and cannot be recovered.",
         deleteFileShared:
@@ -522,6 +524,7 @@ const STRINGS = {
         organizeOff: "Auto-organise is off",
         menuPublish: "Publish to CivitAI…",
         menuQuickPublish: "Quick publish to CivitAI",
+        quickPublishHint: "Publish with the saved title, description and tags, without opening the editor",
         audioLabel: "Audio",
         selectTile: "Select (Shift for a range)",
         batchSelected: "{n} selected",
@@ -530,9 +533,9 @@ const STRINGS = {
         batchTagPlaceholder: "Tags to add, comma separated",
         batchTagAdd: "Add tags",
         batchTagsDone: "Tagged {n} assets",
-        batchRemove: "Remove records",
+        batchRemove: "Archive",
         batchDeleteFile: "Delete with files",
-        batchRemoveConfirm: "Remove {n} asset records? The files on disk are kept.",
+        batchRemoveConfirm: "Archive {n} selected assets? Only the records go; files stay on disk.",
         batchDeleteConfirm:
             "Delete {n} assets and their files? The files are gone for good.",
         batchClear: "Clear selection",
@@ -584,7 +587,7 @@ const STRINGS = {
         lbArchive: "Archive",
         lbDelete: "Delete",
         publishMissing: "Publishing is not loaded (the Civitai module is missing)",
-        archived: "Removed from the manager",
+        archived: "Archived",
     },
 };
 
@@ -2491,10 +2494,32 @@ function assetInfoBlock(asset, onEdit) {
     const section = element("section", "waxa-assets-info");
     const head = element("div", "waxa-assets-gen-head");
     head.append(element("h4", "", T.assetInfo));
+    const headActions = element("div", "waxa-assets-info-actions");
     const editButton = element("button", "waxa-assets-gen-copy", T.edit);
     editButton.type = "button";
     editButton.addEventListener("click", onEdit);
-    head.append(editButton);
+    headActions.append(editButton);
+    // Publishing is one click from here on purpose: the descriptor already
+    // carries title, description and tags, so "quick" needs nothing typed.
+    const civitai = window.waxaCivitai;
+    if (
+        civitai &&
+        civitaiEnabled() &&
+        asset.kind === "image" &&
+        ["output", "input", "temp"].includes(asset.source)
+    ) {
+        const publishButton = element("button", "waxa-assets-gen-copy", T.menuQuickPublish);
+        publishButton.type = "button";
+        publishButton.title = T.quickPublishHint;
+        publishButton.addEventListener("click", () => {
+            const descriptor = publishDescriptor(asset);
+            // The publish dialog and its toasts would paint under the lightbox.
+            closeLightbox();
+            civitai.quick(descriptor);
+        });
+        headActions.append(publishButton);
+    }
+    head.append(headActions);
     section.append(head);
 
     for (const [label, value] of [
@@ -2627,8 +2652,12 @@ async function paintLightboxInfo(box, asset, token, isCurrent) {
     state.lightboxRefresh = () => {
         void paintLightboxInfo(box, asset, token, isCurrent);
     };
+    // /api/assets/<id> answers in its own vocabulary (loader_path,
+    // is_immutable, …) and has no kind / source / subfolder, while the tile item
+    // has no user_metadata. The panel needs both halves, so the tile wins.
+    const panelAsset = { ...(full || {}), ...asset };
     box.append(
-        assetInfoBlock(full || asset, () => void openTagEditor(asset.id)),
+        assetInfoBlock(panelAsset, () => void openTagEditor(asset.id)),
     );
 
     const titlebar = element("div", "waxa-assets-gen-titlebar");
@@ -3449,15 +3478,9 @@ async function openResults(options = {}) {
     search.placeholder = T.searchPlaceholder;
     const searchGroup = element("div", "waxa-assets-searchgroup");
     const filterGroup = element("div", "waxa-assets-filtergroup");
-    const searchField = buildSelect(
-        [["name", () => T.searchByName], ["tag", () => T.searchByTag]],
-        "name",
-        (value) => {
-            current.searchField = value;
-            search.placeholder =
-                value === "tag" ? T.searchTagPlaceholder : T.searchPlaceholder;
-        },
-    );
+    // One box, one query: it looks at filenames, tags, titles and descriptions
+    // at once. A field selector cost a whole control's width and still made the
+    // guess "which kind of thing was that word?" the user's job.
     const searchButton = element("button", "waxa-assets-button primary", T.search);
     searchButton.type = "button";
     const sortSelect = buildSelect(
@@ -3582,7 +3605,7 @@ async function openResults(options = {}) {
     folderButton.type = "button";
 
     filterWrap.append(filterButton, popover);
-    searchGroup.append(searchField, search, searchButton);
+    searchGroup.append(search, searchButton);
     filterGroup.append(
         sortSelect,
         ratingSelect,
@@ -3949,7 +3972,6 @@ async function openResults(options = {}) {
         rating: options.rating ?? savedFilters.rating ?? "all",
         tag: options.tag || savedFilters.tag || "",
         q: options.q || savedFilters.q || "",
-        searchField: savedFilters.searchField || "name",
         sort: savedFilters.sort || "generated:desc",
         source: savedFilters.source || "media",
         folder: savedFilters.folder || "",
@@ -4006,7 +4028,6 @@ async function openResults(options = {}) {
     const persistFilters = () => {
         saveSavedFilters({
             q: current.q,
-            searchField: current.searchField,
             sort: current.sort,
             rating: current.rating,
             source: current.source,
@@ -4340,7 +4361,6 @@ async function openResults(options = {}) {
             params.set("order", order);
             params.set("source", current.source);
             params.set("media_type", current.mediaType);
-            params.set("search_field", current.searchField);
             if (current.rating !== "all") params.set("rating", current.rating);
             if (current.q) params.set("q", current.q);
             if (current.tag) params.set("tags", current.tag);
@@ -4449,9 +4469,6 @@ async function openResults(options = {}) {
     // Restore persisted filter values into the controls. Programmatic value
     // assignment does not fire "change", so the handlers (which reset folder
     // state etc.) are not triggered; we sync the folder root explicitly.
-    searchField.value = current.searchField;
-    search.placeholder =
-        current.searchField === "tag" ? T.searchTagPlaceholder : T.searchPlaceholder;
     search.value = current.q;
     sortSelect.value = current.sort;
     ratingSelect.value = current.rating;

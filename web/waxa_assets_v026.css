@@ -1259,6 +1259,10 @@
     cursor: pointer;
     font-family: inherit;
     font-size: 13px;
+    /* A label that wraps inside its own button ("搜 / 索") is never a good
+       trade for two pixels of width. */
+    flex: none;
+    white-space: nowrap;
 }
 
 .waxa-assets-button:hover {
@@ -1996,7 +2000,9 @@
 }
 
 .waxa-assets-searchgroup .waxa-assets-input {
-    width: 170px;
+    /* The field selector that used to sit here took ~100px; the box keeps part
+       of that width so a half-remembered filename still reads. */
+    width: 240px;
     min-width: 110px;
     flex: 1 1 150px;
 }
@@ -2197,6 +2203,15 @@
 .waxa-assets-gen-copy:disabled {
     opacity: 0.4;
     cursor: default;
+}
+
+/* 编辑 / 发布 sit together on the right of an info heading. */
+.waxa-assets-info-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    white-space: nowrap;
 }
 
 .waxa-assets-gen-section {

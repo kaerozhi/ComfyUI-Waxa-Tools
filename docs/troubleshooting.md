@@ -79,13 +79,24 @@ ComfyUI 的 `GET /api/assets` 只支持 `name / created_at / updated_at / size /
 
 索引与侧车文件都在 `<用户目录>/`：`waxa_asset_flags.db`（工作流 / 提示词标记）、`waxa_organize.json`（整理配置）。
 
+## 局域网 / 手机访问
+
+ComfyUI 原生支持，插件不做任何事：`--listen`（不带参数 = `0.0.0.0,::`）之后端口仍是 8188，前端所有请求都走 `api.apiURL()` 相对路径，换台机器访问天然跟着走。唯一一处绝对地址是 PicList 的默认占位 `http://127.0.0.1:36677`——那个请求由后端在本机发出，手机访问时也必须保持本机地址。
+
+常见坑按出现频率排：
+
+1. **地址被升级成 `https://`**。手机浏览器、部分输入法和 IM 内置浏览器会自作主张把裸地址补成 HTTPS，而本地没有证书，表现为白屏 / 「无法建立安全连接」/ 一直转圈。手动改回 `http://` 即可。
+2. **Windows 防火墙**。第一次 `--listen` 启动要允许「专用网络」，否则路由器通、端口不通。
+3. **手机和电脑不在同一网段**（访客 Wi-Fi、AP 隔离、公司网络常见）。
+4. **`localhost` 在手机上指的是手机自己**，必须填电脑的内网 IP。
+
 ## 接口
 
 | 路由 | 作用 |
 |---|---|
 | `GET /waxa/assets` | 资产管理器页面 |
-| `GET /waxa/assets/query` | 排序 / 过滤 / 分页查询 |
-| `GET /waxa/assets/meta?id=` | 单个资产的生成数据（图片 + 视频） |
+| `GET /waxa/assets/query` | 排序 / 过滤 / 分页查询（`q` 同时匹配文件名、标签、标题、描述） |
+| `GET /waxa/assets/meta?id=` | 单个资产的生成数据（图片 + 视频）；`&light=1` 去掉 workflow 图，只留 `has_workflow` |
 | `GET /waxa/assets/folders?root=&path=` | 目录树的下一层 |
 | `POST /waxa/assets/index` | 建立工作流 / 提示词侧车索引 |
 | `GET /waxa/assets/index/status` | 索引进度 |
