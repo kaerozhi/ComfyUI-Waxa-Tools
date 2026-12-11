@@ -31,7 +31,7 @@ const api = {
 const EXTENSION_NAME = "Waxa.CivitaiPublish";
 const API_BASE = "/waxa/civitai";
 const MENU_MARK = "waxaCivitai";
-const PLUGIN_VERSION = "0.3.7";
+const PLUGIN_VERSION = "0.3.8";
 
 const STRINGS = {
     zh: {
