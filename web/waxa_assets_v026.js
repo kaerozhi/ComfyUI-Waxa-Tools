@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.5.6";
+const PLUGIN_VERSION = "0.5.7";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -1155,6 +1155,12 @@ async function changeRating(assetId, nextRating) {
         if (fresh) {
             updateCardWidgets(assetId, ratingOf(fresh));
             updateTileStars(state.results, assetId, ratingOf(fresh));
+            // The lightbox paints its stars from the tile item, so the truth has
+            // to land there too or an optimistic paint would stay on screen.
+            const tile = state.results?.items?.find(
+                (entry) => entry.id === assetId,
+            );
+            if (tile) tile.rating = ratingOf(fresh);
         }
     } finally {
         state.ratingBusy.delete(assetId);
@@ -2758,10 +2764,7 @@ function openLightbox(current, index) {
             if (!active) return;
             const was = Number(active.rating) || 0;
             // Tapping the same star clears it, like the star row on a tile.
-            const nextRating = was === n ? 0 : n;
-            await changeRating(active.id, nextRating);
-            active.rating = nextRating;
-            syncDetail();
+            await rate(active, was === n ? 0 : n);
         });
         stars.set(n, star);
         actionRow.append(star);
@@ -2856,6 +2859,26 @@ function openLightbox(current, index) {
         }
         archive.disabled = !asset;
         wipe.disabled = !asset;
+    };
+
+    /*
+     * The one place the lightbox writes a rating. Both entry points — the five
+     * stars and the number keys — come through here, because the row used to
+     * repaint in one path only and the keys left it stale until you closed the
+     * panel. Paint first, write after: the round trip is not worth a lag.
+     */
+    const rate = async (asset, value) => {
+        if (!asset) return;
+        asset.rating = value;
+        syncDetail();
+        await changeRating(asset.id, value);
+        // A rating-driven sort or filter refetches the page and swaps the items
+        // under us, so repaint from whatever the list says now.
+        const live = current.items[position];
+        if (live && live.id === asset.id) {
+            live.rating = Number(live.rating) || 0;
+            syncDetail();
+        }
     };
 
     let token = 0;
@@ -2989,7 +3012,7 @@ function openLightbox(current, index) {
         if (/^[0-5]$/.test(event.key)) {
             event.preventDefault();
             event.stopImmediatePropagation();
-            void changeRating(active.id, Number(event.key));
+            void rate(active, Number(event.key));
             return;
         }
         const key = event.key.toLowerCase();
