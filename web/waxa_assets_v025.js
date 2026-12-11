@@ -1494,7 +1494,9 @@ function closeCardMenu() {
  * the current graph untouched and hands the PNG to the frontend's own importer.
  */
 function openAssetWorkflow(asset) {
-    const url = `${window.location.pathname}?waxa=workflow&asset=${encodeURIComponent(asset.id)}`;
+    // Loading a workflow needs ComfyUI's graph, so this always targets the app
+    // itself; from the /waxa/assets page window.location.pathname is not it.
+    const url = `${window.location.origin}/?waxa=workflow&asset=${encodeURIComponent(asset.id)}`;
     const win = window.open(url, "_blank");
     if (!win) toast("warning", T.menuLoadWorkflow, T.popoutBlocked);
 }
