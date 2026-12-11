@@ -11,12 +11,21 @@ if (!STANDALONE) {
 }
 
 const api = {
-    fetchApi: (path, options) =>
-        comfyApi?.fetchApi
-            ? comfyApi.fetchApi(path, options)
-            : window.fetch(`/api${path}`, options),
-    apiURL: (path) =>
-        comfyApi?.apiURL ? comfyApi.apiURL(path) : `/api${path}`,
+    fetchApi: (path, options) => {
+        if (comfyApi?.fetchApi) return comfyApi.fetchApi(path, options);
+        const url = String(path ?? "");
+        // Server-provided paths sometimes arrive already prefixed with /api.
+        return window.fetch(
+            url.startsWith("/api") ? url : `/api${url}`,
+            options,
+        );
+    },
+    apiURL: (path) => {
+        if (comfyApi?.apiURL) return comfyApi.apiURL(path);
+        const url = String(path ?? "");
+        if (/^https?:\/\//i.test(url)) return url;
+        return url.startsWith("/api") ? url : `/api${url}`;
+    },
 };
 
 const EXTENSION_NAME = "Waxa.CivitaiPublish";
