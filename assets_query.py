@@ -814,6 +814,102 @@ def read_generation_meta(path: str) -> dict[str, Any]:
     return meta
 
 
+def _media_root_for(path: str) -> str | None:
+    """Return the media root a file belongs to, or ``None`` when outside them."""
+    target = os.path.abspath(path)
+    for prefix in _root_prefixes().values():
+        base = os.path.abspath(prefix)
+        if not base:
+            continue
+        try:
+            if os.path.commonpath([base, target]) == base:
+                return base
+        except ValueError:  # different drives
+            continue
+    return None
+
+
+def _delete_sync(asset_id: str, delete_file: bool) -> dict[str, Any]:
+    """Delete an asset record, optionally removing the file from disk too.
+
+    The file is only unlinked when no other asset record still points at the
+    same content and the path lives inside output/input/temp. The core API only
+    drops the reference, so this is the explicit "delete from disk" path.
+    """
+    if not asset_id:
+        return {"error": "asset_not_found"}
+    db_path = _assets_db_path()
+    if not os.path.exists(db_path):
+        return {"error": "asset_not_found"}
+
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15)
+    try:
+        row = con.execute(
+            "select a.content_id, ac.path from assets a "
+            "join asset_contents ac on ac.id = a.content_id where a.id = ?",
+            (asset_id,),
+        ).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return {"error": "asset_not_found"}
+    content_id, path = row[0], row[1] or ""
+
+    from app.assets.services.asset_management import delete_asset_reference
+
+    try:
+        delete_asset_reference(reference_id=asset_id)
+    except ValueError:
+        return {"error": "asset_not_found"}
+    except PermissionError as error:
+        return {"error": "forbidden", "message": str(error)}
+
+    result: dict[str, Any] = {
+        "deleted": True,
+        "file_removed": False,
+        "path": path,
+    }
+    if not delete_file or not path:
+        return result
+    if _media_root_for(path) is None:
+        result["reason"] = "outside_media_roots"
+        return result
+
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15)
+    try:
+        remaining = con.execute(
+            "select count(*) from assets where content_id = ?", (content_id,)
+        ).fetchone()[0]
+    finally:
+        con.close()
+    if remaining:
+        # Deduplicated content still referenced elsewhere: keep the file.
+        result["reason"] = "content_shared"
+        return result
+
+    try:
+        if os.path.isfile(path):
+            os.remove(path)
+            result["file_removed"] = True
+    except OSError as error:
+        result["reason"] = f"unlink_failed: {error}"
+
+    try:
+        index_path = _index_path()
+        if os.path.exists(index_path):
+            index = sqlite3.connect(index_path, timeout=15)
+            try:
+                index.execute(
+                    "delete from flags where content_id = ?", (content_id,)
+                )
+                index.commit()
+            finally:
+                index.close()
+    except Exception:  # noqa: BLE001 - a stale flag is pruned on next rebuild
+        pass
+    return result
+
+
 def _meta_sync(asset_id: str) -> dict[str, Any] | None:
     if not asset_id:
         return None
@@ -1142,6 +1238,35 @@ async def asset_tags(request: web.Request) -> web.Response:
     return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
 
+async def asset_delete(request: web.Request) -> web.Response:
+    try:
+        payload = await request.json()
+    except ValueError:
+        return web.json_response({"error": "invalid_json"}, status=400)
+    asset_id = str((payload or {}).get("id") or "")
+    if not asset_id:
+        return web.json_response({"error": "id_required"}, status=400)
+    delete_file = bool((payload or {}).get("delete_file"))
+    try:
+        result = await asyncio.to_thread(_delete_sync, asset_id, delete_file)
+    except Exception as error:  # noqa: BLE001 - report, never 500 the loop
+        return web.json_response({"error": str(error)}, status=500)
+    if result.get("error") == "asset_not_found":
+        return web.json_response(result, status=404)
+    if result.get("error") == "forbidden":
+        return web.json_response(result, status=403)
+    if result.get("file_removed"):
+        # The library still has the record gone; a rescan is cheap and keeps
+        # the Assets sidebar in sync with what is actually on disk.
+        try:
+            from app.assets.seeder import asset_seeder
+
+            asset_seeder.start(roots=("output", "input", "temp"))
+        except Exception:  # noqa: BLE001 - optional refresh
+            pass
+    return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+
 async def asset_folders(request: web.Request) -> web.Response:
     payload = await asyncio.to_thread(
         _folders_sync,
@@ -1171,6 +1296,7 @@ def register_routes() -> None:
     routes.get("/waxa/assets/index/status")(index_status)
     routes.get("/waxa/assets/meta")(asset_meta)
     routes.get("/waxa/assets/tags")(asset_tags)
+    routes.post("/waxa/assets/delete")(asset_delete)
     routes.get("/waxa/assets/folders")(asset_folders)
     _ROUTES_REGISTERED = True
     refresh_index_if_present()
