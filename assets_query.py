@@ -929,12 +929,19 @@ def _meta_sync(asset_id: str) -> dict[str, Any] | None:
         return None
 
     path = row["path"] or ""
+    mime = str(row["mime_type"] or "").lower()
+    # Audio used to fall through to "image", which made the browser render an
+    # <img> around a .flac and show a broken tile.
+    if mime.startswith("video/"):
+        kind = "video"
+    elif mime.startswith("audio/"):
+        kind = "audio"
+    else:
+        kind = "image"
     result: dict[str, Any] = {
         "id": asset_id,
         "name": row["name"],
-        "kind": "video"
-        if str(row["mime_type"] or "").startswith("video/")
-        else "image",
+        "kind": kind,
         **read_generation_meta(path),
     }
     if not path or not os.path.exists(path):
