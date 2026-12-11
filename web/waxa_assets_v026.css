@@ -2843,11 +2843,11 @@
     color: #ffb3b3;
 }
 
-/* A button the same height as a clip, sitting where the film ends. */
+/* The add block is a clip-shaped slot: an empty header keeps the button on the
+   same line as the pictures instead of floating up beside the numbers. */
 .waxa-stitch-add {
-    flex: 0 0 auto;
     width: 96px;
-    min-height: 62px;
+    height: 62px;
     padding: 0 6px;
     border: 1px dashed rgb(255 255 255 / 0.22);
     border-radius: 6px;
@@ -2884,10 +2884,27 @@
         rgb(255 255 255 / 0.03) 6px 12px
     );
     background-color: rgb(0 0 0 / 0.35);
+    background-size: cover;
+    background-position: center;
     overflow: hidden;
     /* The scrub surface: press and move sideways to walk the playhead. */
     cursor: ew-resize;
     touch-action: none;
+}
+
+/* A frame from the clip itself, painted in once it is decoded, so a strip of
+   twenty blocks is not twenty identical grey rectangles. */
+.waxa-stitch-clip-body.has-thumb {
+    background-image: none;
+}
+
+.waxa-stitch-clip-body.has-thumb::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: linear-gradient(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.4));
+    pointer-events: none;
 }
 
 .waxa-stitch-clip-body:active {
@@ -2898,6 +2915,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
+    z-index: 1;
     border-left: 2px solid var(--waxa-accent, #008e59);
     border-right: 2px solid var(--waxa-accent, #008e59);
     background: rgb(0 142 89 / 0.22);
@@ -2911,6 +2929,7 @@
     position: absolute;
     top: -3px;
     bottom: -3px;
+    z-index: 3;
     width: 2px;
     margin-left: -1px;
     border-radius: 1px;
@@ -2952,6 +2971,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
+    z-index: 4;
     width: 13px;
     padding: 0;
     border: 0;
@@ -3006,11 +3026,11 @@
     display: none;
 }
 
-/* Four short choices, two per row: full-width selects were mostly empty space
-   and pushed the canvas readout (the thing you actually watch) off screen. */
+/* Four short choices, one row on a desktop, two per row on a phone: full-width
+   selects were mostly empty space and pushed the canvas readout off screen. */
 .waxa-stitch-form {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px 12px;
 }
 
@@ -3255,11 +3275,11 @@
 
     .waxa-stitch-add {
         width: 84px;
-        min-height: 52px;
+        height: 52px;
     }
 
-    /* Still two per row: four short choices do not need four rows on a phone. */
     .waxa-stitch-form {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
     }
 

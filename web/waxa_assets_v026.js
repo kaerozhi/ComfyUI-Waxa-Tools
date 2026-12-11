@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.2";
+const PLUGIN_VERSION = "0.6.3";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -5650,9 +5650,102 @@ async function openStitchDialog(current) {
         else if (clientX < rect.left + 48) track.scrollLeft -= 14;
     };
 
+    const addTileWrap = element("div", "waxa-stitch-clip is-add");
     const addTile = element("button", "waxa-stitch-add");
     addTile.type = "button";
     addTile.addEventListener("click", () => openPicker());
+    addTileWrap.append(element("div", "waxa-stitch-clip-head"), addTile);
+
+    /*
+     * One frame per clip, painted into the block's background. Done through a
+     * canvas rather than a live <video> because twenty decoders is a lot of
+     * memory on a phone for something that never plays here.
+     */
+    const thumbs = new Map();
+    const applyThumb = (node, url) => {
+        if (!node?.isConnected) return;
+        node.style.backgroundImage = `url("${url}")`;
+        node.classList.add("has-thumb");
+    };
+    // A frame is fetched once per asset, but renders are cheap and happen more
+    // often than that; when one lands it has to be spread to whichever block is
+    // on screen by then.
+    const applyThumbEverywhere = (assetId, url) => {
+        for (const node of list.querySelectorAll(".waxa-stitch-clip-body")) {
+            if (node.dataset.clipId === assetId) applyThumb(node, url);
+        }
+    };
+    const paintThumb = (asset, node) => {
+        const cached = thumbs.get(asset.id);
+        if (cached) {
+            applyThumb(node, cached);
+            return;
+        }
+        const probe = document.createElement("video");
+        probe.muted = true;
+        probe.playsInline = true;
+        probe.preload = "auto";
+        probe.src = previewUrl(asset);
+
+        let finished = false;
+        let tries = 0;
+        const stop = () => {
+            finished = true;
+            probe.removeAttribute("src");
+            probe.load();
+        };
+        const draw = () => {
+            if (finished) return;
+            const canvas = document.createElement("canvas");
+            const width = 220;
+            const ratio =
+                (probe.videoHeight || 9) / Math.max(1, probe.videoWidth || 16);
+            canvas.width = width;
+            canvas.height = Math.max(1, Math.round(width * ratio));
+            try {
+                canvas
+                    .getContext("2d")
+                    .drawImage(probe, 0, 0, canvas.width, canvas.height);
+                const url = canvas.toDataURL("image/jpeg", 0.72);
+                thumbs.set(asset.id, url);
+                applyThumb(node, url);
+                applyThumbEverywhere(asset.id, url);
+            } catch {
+                /* cross-origin or decoder hiccup: the stripes stay */
+            }
+            stop();
+        };
+        // Poll instead of trusting one event: a cached file can be past
+        // "loadeddata" before the listener is attached, and some files never
+        // fire "seeked" at all.
+        const tick = () => {
+            if (finished) return;
+            tries += 1;
+            if (probe.readyState >= 2) {
+                if (tries === 1) {
+                    try {
+                        probe.currentTime = Math.min(
+                            0.2,
+                            (probe.duration || 1) / 3,
+                        );
+                    } catch {
+                        /* keeps frame zero */
+                    }
+                    window.setTimeout(draw, 260);
+                    return;
+                }
+                draw();
+                return;
+            }
+            if (tries > 120) {
+                stop();
+                return;
+            }
+            window.setTimeout(tick, 60);
+        };
+        probe.addEventListener("error", stop);
+        window.setTimeout(tick, 40);
+    };
 
     function renderList() {
         rows.length = 0;
@@ -5678,6 +5771,7 @@ async function openStitchDialog(current) {
             head.addEventListener("pointerdown", (event) => beginReorder(event, index));
 
             const body = element("div", "waxa-stitch-clip-body");
+            body.dataset.clipId = clip.id;
             const range = element("div", "waxa-stitch-range");
             const playhead = element("div", "waxa-stitch-playhead");
             const inHandle = element("button", "waxa-stitch-handle is-in");
@@ -5700,13 +5794,14 @@ async function openStitchDialog(current) {
 
             el.append(head, body, name);
             list.append(el);
+            paintThumb(clip.asset, body);
             rows.push({ el, body, range, playhead, timing, trimming: false, window: null });
         });
 
         // Always the last thing in the strip, so "add" is where the film ends.
-        addTile.hidden = view.clips.length >= STITCH_MAX;
+        addTileWrap.hidden = view.clips.length >= STITCH_MAX;
         addTile.textContent = `＋ ${T.stitchAdd}`;
-        list.append(addTile);
+        list.append(addTileWrap);
 
         paintAll();
         paintSubtitle();
