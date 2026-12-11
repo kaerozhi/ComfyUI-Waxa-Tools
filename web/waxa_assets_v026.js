@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.4";
+const PLUGIN_VERSION = "0.6.5";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -60,6 +60,7 @@ const STRINGS = {
         apply: "筛选",
         tagPlaceholder: "标签，例如 portrait",
         resultsTitle: "Waxa 资产管理器",
+        resultsTitleHome: "返回 ComfyUI 主界面",
         moreFilters: "排序和筛选",
         compactFilters: "筛选面板",
         resultsHint: "按评分、标签、元数据与工作流检索全库，可按时间 / 名称 / 评分排序",
@@ -371,6 +372,7 @@ const STRINGS = {
         apply: "Filter",
         tagPlaceholder: "Tag, e.g. portrait",
         resultsTitle: "Waxa Assets Manager",
+        resultsTitleHome: "Back to ComfyUI",
         moreFilters: "Sort & filter",
         compactFilters: "Filter panel",
         resultsHint:
@@ -3596,9 +3598,18 @@ async function openResults(options = {}) {
     // Second line does double duty: it reads as a description until the library
     // counts arrive, then becomes the counts. No extra row is spent on numbers.
     const subtitle = element("p", "waxa-assets-subtitle", T.resultsHint);
+    const title = element("h2", "", T.resultsTitle);
+    if (standalone) {
+        // On its own page the title is the only way back: it is a full page, so
+        // there is no dialog close button to fall out of.
+        const home = element("a", "waxa-assets-title-home", T.resultsTitle);
+        home.href = "/";
+        home.title = T.resultsTitleHome;
+        title.replaceChildren(home);
+    }
     heading.append(
         element("span", "waxa-assets-kicker", `Waxa · v${PLUGIN_VERSION}`),
-        element("h2", "", T.resultsTitle),
+        title,
         subtitle,
     );
     const close = element("button", "waxa-assets-close", "×");
