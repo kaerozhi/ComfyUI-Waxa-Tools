@@ -306,6 +306,49 @@
     gap: 6px;
 }
 
+/* Batch bar: only rendered while something is selected. Wraps freely because
+   the buttons are few and a second row is cheaper than a clipped control. */
+.waxa-assets-batchbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 20px;
+    border-bottom: 1px solid var(--border-color, #3c3c3c);
+    background: var(--comfy-menu-bg, #202020);
+}
+
+.waxa-assets-batchbar[hidden] {
+    display: none;
+}
+
+.waxa-assets-batchcount {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--p-primary-color, #5b9dff);
+    white-space: nowrap;
+}
+
+.waxa-assets-batchgroup {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.waxa-assets-batchgroup .waxa-assets-input {
+    height: 28px;
+    min-width: 150px;
+    flex: 0 1 200px;
+}
+
+.waxa-assets-chip.danger {
+    color: #ff8f8f;
+}
+
+.waxa-assets-chip.danger:hover {
+    background: rgb(255 90 90 / 0.16);
+}
+
 .waxa-assets-input {
     height: 30px;
     min-width: 180px;
@@ -615,6 +658,47 @@
     position: relative;
     background: rgb(0 0 0 / 0.25);
     cursor: zoom-in;
+}
+
+/* Selection checkbox: out of the way until the tile is hovered, and always
+   visible once anything on the page is selected so the state is obvious. */
+.waxa-assets-check {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 3;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    line-height: 1;
+    color: transparent;
+    cursor: pointer;
+    opacity: 0;
+    border: 1.5px solid rgb(255 255 255 / 0.85);
+    border-radius: 6px;
+    background: rgb(0 0 0 / 0.45);
+    transition: opacity 0.12s ease;
+}
+
+.waxa-assets-tile:hover .waxa-assets-check,
+.waxa-assets-masonry.has-selection .waxa-assets-check,
+.waxa-assets-check.is-on,
+.waxa-assets-check:focus-visible {
+    opacity: 1;
+}
+
+.waxa-assets-check.is-on {
+    color: #fff;
+    border-color: transparent;
+    background: var(--p-primary-color, #5b9dff);
+}
+
+.waxa-assets-tile.is-selected {
+    border-color: var(--p-primary-color, #5b9dff);
+    box-shadow: 0 0 0 1px var(--p-primary-color, #5b9dff) inset;
 }
 
 .waxa-assets-tile-media img,

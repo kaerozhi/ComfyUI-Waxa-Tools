@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.3.3";
+const PLUGIN_VERSION = "0.3.4";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -187,6 +187,24 @@ const STRINGS = {
         menuPublish: "发布到 CivitAI…",
         menuQuickPublish: "快速发布到 CivitAI",
         audioLabel: "音频",
+        selectTile: "选择（Shift 连选）",
+        batchSelected: "已选 {n} 项",
+        batchRate: "评分",
+        batchRateClear: "清除评分",
+        batchTagPlaceholder: "添加标签，逗号分隔",
+        batchTagAdd: "加标签",
+        batchTagsDone: "已给 {n} 个资产加上标签",
+        batchRemove: "移除记录",
+        batchDeleteFile: "删除（含文件）",
+        batchRemoveConfirm: "移除选中的 {n} 个资产记录？磁盘文件保留。",
+        batchDeleteConfirm:
+            "删除选中的 {n} 个资产及其磁盘文件？文件会被永久删除，无法撤销。",
+        batchClear: "取消选择",
+        batchWorking: "处理中 {done}/{total}",
+        batchDone: "已处理 {n} 个资产",
+        batchPartly: "完成，{n} 个失败",
+        batchRatingDone: "已把 {n} 个资产评为 ★{rating}",
+        batchRatingCleared: "已清除 {n} 个资产的评分",
     },
     en: {
         filter: "Waxa filter",
@@ -338,6 +356,24 @@ const STRINGS = {
         menuPublish: "Publish to CivitAI…",
         menuQuickPublish: "Quick publish to CivitAI",
         audioLabel: "Audio",
+        selectTile: "Select (Shift for a range)",
+        batchSelected: "{n} selected",
+        batchRate: "Rate",
+        batchRateClear: "Clear rating",
+        batchTagPlaceholder: "Tags to add, comma separated",
+        batchTagAdd: "Add tags",
+        batchTagsDone: "Tagged {n} assets",
+        batchRemove: "Remove records",
+        batchDeleteFile: "Delete with files",
+        batchRemoveConfirm: "Remove {n} asset records? The files on disk are kept.",
+        batchDeleteConfirm:
+            "Delete {n} assets and their files? The files are gone for good.",
+        batchClear: "Clear selection",
+        batchWorking: "Working {done}/{total}",
+        batchDone: "Handled {n} assets",
+        batchPartly: "Done, {n} failed",
+        batchRatingDone: "Rated {n} assets ★{rating}",
+        batchRatingCleared: "Cleared the rating of {n} assets",
     },
 };
 
@@ -709,47 +745,59 @@ function ensurePositioned(node) {
     }
 }
 
+/**
+ * Write one asset's rating: the metadata key is authoritative, the
+ * `waxa:rating:N` tag mirrors it so the native filter can use it too.
+ *
+ * Split out of ``changeRating`` so a batch can reuse the same writes without
+ * repainting and toasting once per asset.
+ */
+async function writeRating(assetId, nextRating) {
+    const asset = await loadAsset(assetId, true);
+    if (!asset) throw new Error(T.failed);
+
+    const metadata = { ...(asset.user_metadata || {}) };
+    if (nextRating > 0) metadata[RATING_META] = nextRating;
+    else delete metadata[RATING_META];
+
+    await apiJson(`/assets/${encodeURIComponent(assetId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_metadata: metadata }),
+    });
+
+    const oldRatingTags = (asset.tags || []).filter((tag) =>
+        tag.startsWith(RATING_PREFIX),
+    );
+    if (oldRatingTags.length) {
+        await apiJson(`/assets/${encodeURIComponent(assetId)}/tags`, {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tags: oldRatingTags }),
+        });
+    }
+    if (nextRating > 0) {
+        await apiJson(`/assets/${encodeURIComponent(assetId)}/tags`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tags: [`${RATING_PREFIX}${nextRating}`] }),
+        });
+    }
+
+    asset.user_metadata = metadata;
+    asset.tags = (asset.tags || []).filter(
+        (tag) => !tag.startsWith(RATING_PREFIX),
+    );
+    if (nextRating > 0) asset.tags.push(`${RATING_PREFIX}${nextRating}`);
+    state.cache.set(assetId, asset);
+    return asset;
+}
+
 async function changeRating(assetId, nextRating) {
     if (!assetId || state.ratingBusy.has(assetId)) return;
     state.ratingBusy.add(assetId);
     try {
-        const asset = await loadAsset(assetId, true);
-        if (!asset) throw new Error(T.failed);
-
-        const metadata = { ...(asset.user_metadata || {}) };
-        if (nextRating > 0) metadata[RATING_META] = nextRating;
-        else delete metadata[RATING_META];
-
-        await apiJson(`/assets/${encodeURIComponent(assetId)}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ user_metadata: metadata }),
-        });
-
-        const oldRatingTags = (asset.tags || []).filter((tag) =>
-            tag.startsWith(RATING_PREFIX),
-        );
-        if (oldRatingTags.length) {
-            await apiJson(`/assets/${encodeURIComponent(assetId)}/tags`, {
-                method: "DELETE",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ tags: oldRatingTags }),
-            });
-        }
-        if (nextRating > 0) {
-            await apiJson(`/assets/${encodeURIComponent(assetId)}/tags`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ tags: [`${RATING_PREFIX}${nextRating}`] }),
-            });
-        }
-
-        asset.user_metadata = metadata;
-        asset.tags = (asset.tags || []).filter(
-            (tag) => !tag.startsWith(RATING_PREFIX),
-        );
-        if (nextRating > 0) asset.tags.push(`${RATING_PREFIX}${nextRating}`);
-        state.cache.set(assetId, asset);
+        const asset = await writeRating(assetId, nextRating);
 
         updateCardWidgets(assetId, nextRating);
         updateTileStars(state.results, assetId, nextRating);
@@ -1226,6 +1274,165 @@ async function deleteAsset(asset, current, deleteFile = false) {
     } catch (error) {
         toast("error", T.menuDelete, error.message || String(error));
     }
+}
+
+// ----------------------------------------------------------------------- batch
+
+const BATCH_RATING_CHOICES = [
+    ["0", () => T.batchRateClear],
+    ["5", "★5"],
+    ["4", "★4"],
+    ["3", "★3"],
+    ["2", "★2"],
+    ["1", "★1"],
+];
+
+async function batchStep(status, done, total) {
+    status.dataset.kind = "info";
+    status.textContent = T.batchWorking
+        .replace("{done}", String(done))
+        .replace("{total}", String(total));
+}
+
+/**
+ * Run one writer over every id. A single bad asset (locked file, deleted row)
+ * must not abort the rest, so failures are counted instead of thrown.
+ */
+async function runBatch(status, ids, worker) {
+    let done = 0;
+    let failed = 0;
+    for (const id of ids) {
+        done += 1;
+        await batchStep(status, done, ids.length);
+        try {
+            await worker(id);
+        } catch (error) {
+            failed += 1;
+            console.warn(`Waxa assets: batch item ${id} failed`, error);
+        }
+    }
+    return failed;
+}
+
+function batchToast(failed, title, extra = "") {
+    const detail = failed
+        ? [extra, T.batchPartly.replace("{n}", String(failed))]
+              .filter(Boolean)
+              .join(" · ")
+        : extra;
+    toast(failed ? "warning" : "success", title, detail);
+}
+
+async function batchRate(current, rating) {
+    const ids = [...current.selected];
+    if (!ids.length) return;
+    const failed = await runBatch(current.status, ids, (id) =>
+        writeRating(id, rating),
+    );
+    current.selected.clear();
+    const title = (
+        rating > 0 ? T.batchRatingDone : T.batchRatingCleared
+    )
+        .replace("{n}", String(ids.length - failed))
+        .replace("{rating}", String(rating));
+    batchToast(failed, title);
+    await current.fetchPage(current.page || 1);
+}
+
+async function batchTag(current, value) {
+    const tags = parseTags(value);
+    if (!tags.length) return;
+    const ids = [...current.selected];
+    if (!ids.length) return;
+    const failed = await runBatch(current.status, ids, (id) =>
+        apiJson(`/assets/${encodeURIComponent(id)}/tags`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tags }),
+        }),
+    );
+    current.selected.clear();
+    batchToast(
+        failed,
+        T.batchTagsDone.replace("{n}", String(ids.length - failed)),
+        tags.join(", "),
+    );
+    await current.fetchPage(current.page || 1);
+}
+
+async function batchDelete(current, deleteFile) {
+    const ids = [...current.selected];
+    if (!ids.length) return;
+    const question = (
+        deleteFile ? T.batchDeleteConfirm : T.batchRemoveConfirm
+    ).replace("{n}", String(ids.length));
+    if (!window.confirm(question)) return;
+    let shared = 0;
+    const failed = await runBatch(current.status, ids, async (id) => {
+        const result = await apiJson("/waxa/assets/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id, delete_file: deleteFile }),
+        });
+        // The record is gone either way; a shared file just stays on disk.
+        if (deleteFile && !result.file_removed) shared += 1;
+        state.meta.delete(id);
+        state.cache.delete(id);
+    });
+    current.selected.clear();
+    const detail = shared
+        ? [T.deleteFileShared, failed ? T.batchPartly.replace("{n}", String(failed)) : ""]
+              .filter(Boolean)
+              .join(" · ")
+        : "";
+    toast(
+        failed ? "warning" : "success",
+        T.batchDone.replace("{n}", String(ids.length - failed)),
+        detail,
+    );
+    await current.fetchPage(current.page || 1);
+}
+
+/** Repaint every tile's checkbox plus the batch bar. */
+function paintSelection(current) {
+    if (!current?.grid) return;
+    for (const tile of current.grid.children) {
+        const on = current.selected.has(tile.dataset.assetId);
+        tile.classList.toggle("is-selected", on);
+        const check = tile.querySelector(".waxa-assets-check");
+        if (!check) continue;
+        check.classList.toggle("is-on", on);
+        check.setAttribute("aria-pressed", on ? "true" : "false");
+        check.textContent = on ? "✓" : "";
+    }
+    current.grid.classList.toggle("has-selection", current.selected.size > 0);
+    if (!current.batchBar) return;
+    current.batchBar.hidden = current.selected.size === 0;
+    if (current.batchCount) {
+        current.batchCount.textContent = T.batchSelected.replace(
+            "{n}",
+            String(current.selected.size),
+        );
+    }
+}
+
+/** Toggle one tile; Shift extends from the last clicked tile. */
+function toggleSelection(current, index, event) {
+    const asset = current.items[index];
+    if (!asset) return;
+    if (event?.shiftKey && current.anchorIndex != null) {
+        const from = Math.min(current.anchorIndex, index);
+        const to = Math.max(current.anchorIndex, index);
+        for (let cursor = from; cursor <= to; cursor += 1) {
+            if (current.items[cursor]) current.selected.add(current.items[cursor].id);
+        }
+    } else if (current.selected.has(asset.id)) {
+        current.selected.delete(asset.id);
+    } else {
+        current.selected.add(asset.id);
+    }
+    current.anchorIndex = index;
+    paintSelection(current);
 }
 
 // ----------------------------------------------------------------------- lightbox
@@ -1807,6 +2014,20 @@ function buildTile(asset, index, current) {
         media.append(image);
     }
     media.addEventListener("click", () => openLightbox(current, index));
+    // Selection lives in the corner of the media box: the tile itself still
+    // opens the lightbox, the checkbox stops the event there.
+    const check = element("button", "waxa-assets-check");
+    check.type = "button";
+    check.title = T.selectTile;
+    check.setAttribute("aria-label", T.selectTile);
+    check.setAttribute("aria-pressed", "false");
+    check.draggable = false;
+    check.addEventListener("pointerdown", stop);
+    check.addEventListener("click", (event) => {
+        stop(event);
+        toggleSelection(current, index, event);
+    });
+    media.append(check);
     tile.addEventListener("contextmenu", (event) => {
         stop(event);
         openCardMenu(event, current, index, tile);
@@ -2175,7 +2396,73 @@ async function openResults(options = {}) {
     pager.append(prevBtn, pageInput, pageTotal, nextBtn);
     footer.append(pager);
 
-    modal.append(header, toolbar, status, browse, footer);
+    // ------------------------------------------------------------- batch bar
+    //
+    // Sits directly under the toolbar and only shows up while something is
+    // selected, so it never competes with the filters at rest.
+    const batchBar = element("div", "waxa-assets-batchbar");
+    batchBar.hidden = true;
+    const batchCount = element("span", "waxa-assets-batchcount", "");
+    const batchRating = buildSelect(
+        BATCH_RATING_CHOICES,
+        "0",
+        (value) => {
+            // Snap back to the neutral entry so the control never looks like a
+            // statement about the current selection.
+            batchRating.value = "0";
+            const first = batchRating.options[0];
+            if (first) batchRating.title = first.textContent.trim();
+            void batchRate(current, Number(value));
+        },
+        T.batchRate,
+    );
+    const batchTagInput = element("input", "waxa-assets-input");
+    batchTagInput.placeholder = T.batchTagPlaceholder;
+    const batchTagButton = element("button", "waxa-assets-chip", T.batchTagAdd);
+    batchTagButton.type = "button";
+    const submitTags = () => {
+        if (!batchTagInput.value.trim()) return;
+        const value = batchTagInput.value;
+        batchTagInput.value = "";
+        void batchTag(current, value);
+    };
+    batchTagButton.addEventListener("click", submitTags);
+    batchTagInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+            event.preventDefault();
+            submitTags();
+        }
+    });
+    const batchRemove = element("button", "waxa-assets-chip", T.batchRemove);
+    batchRemove.type = "button";
+    batchRemove.addEventListener("click", () => void batchDelete(current, false));
+    const batchDeleteButton = element(
+        "button",
+        "waxa-assets-chip danger",
+        T.batchDeleteFile,
+    );
+    batchDeleteButton.type = "button";
+    batchDeleteButton.addEventListener("click", () =>
+        void batchDelete(current, true),
+    );
+    const batchClear = element("button", "waxa-assets-chip", T.batchClear);
+    batchClear.type = "button";
+    batchClear.addEventListener("click", () => {
+        current.selected.clear();
+        paintSelection(current);
+    });
+    const batchTagGroup = element("div", "waxa-assets-batchgroup");
+    batchTagGroup.append(batchTagInput, batchTagButton);
+    batchBar.append(
+        batchCount,
+        batchRating,
+        batchTagGroup,
+        batchRemove,
+        batchDeleteButton,
+        batchClear,
+    );
+
+    modal.append(header, toolbar, batchBar, status, browse, footer);
     backdrop.append(modal);
     document.body.append(backdrop);
 
@@ -2207,6 +2494,10 @@ async function openResults(options = {}) {
         items: [],
         total: 0,
         loading: false,
+        selected: new Set(),
+        anchorIndex: null,
+        batchBar,
+        batchCount,
         fetchPage: null,
         reload: null,
         cleanup: null,
@@ -2604,7 +2895,11 @@ async function openResults(options = {}) {
             if (!current.items.length && page > pages) {
                 return void current.fetchPage(pages);
             }
+            // A new page replaces every tile, so a selection cannot survive it.
+            current.selected.clear();
+            current.anchorIndex = null;
             renderResultCards(current);
+            paintSelection(current);
             updatePager();
             persistFilters();
             status.dataset.kind = "info";
@@ -2643,6 +2938,12 @@ async function openResults(options = {}) {
             compactPanel.hidden = true;
             compactButton.classList.remove("is-active");
             compactButton.setAttribute("aria-expanded", "false");
+            return;
+        }
+        // Escape drops the selection before it closes the whole view.
+        if (current.selected.size) {
+            current.selected.clear();
+            paintSelection(current);
             return;
         }
         // The dedicated page has nowhere to go back to; closing the dialog
