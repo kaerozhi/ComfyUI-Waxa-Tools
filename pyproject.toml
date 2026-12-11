@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-waxa-tools"
-version = "0.3.1"
+version = "0.3.2"
 description = "ComfyUI utilities: model-name save prefixes, asset browser with ratings/tags, Civitai publishing, and output organizer."
 readme = "README.md"
 requires-python = ">=3.9"
