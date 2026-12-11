@@ -2675,8 +2675,8 @@
 /* ---------- video stitch ---------- */
 
 .waxa-assets-modal.waxa-assets-stitch {
-    width: min(1020px, calc(100vw - 32px));
-    height: min(760px, calc(100vh - 32px));
+    width: min(1360px, calc(100vw - 32px));
+    height: min(860px, calc(100vh - 32px));
 }
 
 .waxa-stitch-stage {
@@ -2685,7 +2685,7 @@
     align-items: center;
     justify-content: center;
     flex: none;
-    height: clamp(200px, 44vh, 440px);
+    height: clamp(240px, 54vh, 520px);
     margin: 0 20px;
     border-radius: 10px;
     background: #000;
@@ -2710,78 +2710,125 @@
     pointer-events: none;
 }
 
-/* The settings panel takes over the timeline area: the preview stays visible
-   above it, so the canvas and the picture are never out of sight together. */
+/* Transport sits between the picture and the strip: play, rewind, where we are
+   in the cut, and a one-line reminder of the three gestures. */
+.waxa-stitch-transport {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    padding: 6px 20px 0;
+}
+
+.waxa-stitch-play,
+.waxa-stitch-rewind {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid rgb(255 255 255 / 0.12);
+    border-radius: 8px;
+    background: rgb(255 255 255 / 0.05);
+    color: rgb(255 255 255 / 0.85);
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.waxa-stitch-play:hover,
+.waxa-stitch-rewind:hover {
+    background: rgb(255 255 255 / 0.12);
+}
+
+.waxa-stitch-play {
+    border-color: rgb(0 142 89 / 0.5);
+    background: rgb(0 142 89 / 0.18);
+}
+
+.waxa-stitch-clock {
+    color: rgb(255 255 255 / 0.7);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.waxa-stitch-tip {
+    margin-left: auto;
+    color: rgb(255 255 255 / 0.34);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* The strip. Wide on a desktop, scrolls sideways on a phone. */
 .waxa-stitch-edit {
     position: relative;
     display: flex;
     flex: 1 1 auto;
     min-height: 0;
-    margin-top: 10px;
+    margin-top: 8px;
 }
 
-.waxa-stitch-list {
-    display: flex;
+.waxa-stitch-track {
     flex: 1 1 auto;
+    min-height: 104px;
+    padding: 4px 20px 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+}
+
+.waxa-stitch-clips {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-height: 100%;
+}
+
+.waxa-stitch-clip {
+    position: relative;
+    display: flex;
+    flex: 0 0 auto;
     flex-direction: column;
+    gap: 5px;
+    transition: width 0.16s ease;
+}
+
+.waxa-stitch-clip-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
     gap: 6px;
-    padding: 4px 20px 10px;
-    overflow-y: auto;
-}
-
-.waxa-stitch-row {
-    display: grid;
-    grid-template-columns: 22px 20px minmax(0, 1fr) 96px;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 8px;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    background: rgb(255 255 255 / 0.03);
-}
-
-.waxa-stitch-row.is-lifted {
-    border-color: var(--waxa-accent, #008e59);
-    background: rgb(0 142 89 / 0.12);
-}
-
-.waxa-stitch-row.is-drop {
-    box-shadow: inset 0 2px 0 var(--waxa-accent, #008e59);
-}
-
-.waxa-stitch-row.is-trimming {
-    background: rgb(255 255 255 / 0.06);
-}
-
-.waxa-stitch-grip {
-    width: 22px;
-    height: 26px;
-    padding: 0;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: rgb(255 255 255 / 0.4);
-    cursor: grab;
-    font-size: 13px;
-    line-height: 1;
-    touch-action: none;
-}
-
-.waxa-stitch-grip:hover {
-    background: rgb(255 255 255 / 0.1);
-    color: rgb(255 255 255 / 0.75);
+    min-width: 0;
 }
 
 .waxa-stitch-order {
-    color: rgb(255 255 255 / 0.35);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
+    flex: none;
+    min-width: 15px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: rgb(255 255 255 / 0.1);
+    color: rgb(255 255 255 / 0.7);
+    font-size: 10px;
+    line-height: 15px;
     text-align: center;
+    font-variant-numeric: tabular-nums;
 }
 
-.waxa-stitch-bar {
+.waxa-stitch-timing {
+    color: rgb(255 255 255 / 0.36);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.waxa-stitch-clip-body {
     position: relative;
-    height: 34px;
+    height: 62px;
     border-radius: 6px;
     /* A hint of stripes: long enough to read as a clip without twenty video
        elements decoding a frame each just to draw a background. */
@@ -2792,7 +2839,12 @@
     );
     background-color: rgb(0 0 0 / 0.35);
     overflow: hidden;
+    cursor: grab;
     touch-action: none;
+}
+
+.waxa-stitch-clip-body:active {
+    cursor: grabbing;
 }
 
 .waxa-stitch-range {
@@ -2802,15 +2854,58 @@
     border-left: 2px solid var(--waxa-accent, #008e59);
     border-right: 2px solid var(--waxa-accent, #008e59);
     background: rgb(0 142 89 / 0.22);
-    /* Dims everything outside the kept range in one rule. */
+    /* Dims everything outside the kept range in one rule; clipped by the block
+       while the block already shows only the kept part. */
     box-shadow: 0 0 0 999px rgb(0 0 0 / 0.42);
+    pointer-events: none;
+}
+
+.waxa-stitch-playhead {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: #fff;
+    box-shadow: 0 0 5px rgb(0 0 0 / 0.6);
+    opacity: 0;
+    pointer-events: none;
+}
+
+.waxa-stitch-clip.is-current .waxa-stitch-playhead {
+    opacity: 1;
+}
+
+.waxa-stitch-clip.is-current .waxa-stitch-clip-body {
+    box-shadow: inset 0 0 0 1px rgb(0 142 89 / 0.7);
+}
+
+.waxa-stitch-clip.is-lifted {
+    opacity: 0.75;
+}
+
+.waxa-stitch-clip.is-lifted .waxa-stitch-clip-body {
+    border: 1px dashed var(--waxa-accent, #008e59);
+}
+
+/* Where the dragged clip would land: a line in the gap, not a moved block. */
+.waxa-stitch-clip.is-drop::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 16px;
+    left: -6px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--waxa-accent, #008e59);
 }
 
 .waxa-stitch-handle {
     position: absolute;
     top: 0;
     bottom: 0;
-    width: 14px;
+    width: 13px;
     padding: 0;
     border: 0;
     background: transparent;
@@ -2824,13 +2919,13 @@
     top: 50%;
     left: 50%;
     width: 3px;
-    height: 14px;
+    height: 16px;
     border-radius: 2px;
     background: var(--waxa-accent, #008e59);
     transform: translate(-50%, -50%);
 }
 
-/* Inside the range, not straddling its edge: the bar clips its overflow, so a
+/* Inside the range, not straddling its edge: the block clips its overflow, so a
    handle hanging outside is half a hit target — and the missing half is the one
    a thumb lands on. */
 .waxa-stitch-handle.is-in {
@@ -2841,22 +2936,12 @@
     right: 0;
 }
 
-.waxa-stitch-meta {
-    min-width: 0;
-}
-
 .waxa-stitch-name {
-    color: rgb(255 255 255 / 0.75);
-    font-size: 11px;
+    color: rgb(255 255 255 / 0.55);
+    font-size: 10px;
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.waxa-stitch-timing {
-    color: rgb(255 255 255 / 0.4);
-    font-size: 10px;
-    font-variant-numeric: tabular-nums;
 }
 
 .waxa-stitch-settings {
@@ -2905,7 +2990,15 @@
         margin: 0 14px;
     }
 
-    .waxa-stitch-list {
+    .waxa-stitch-transport {
+        padding: 6px 14px 0;
+    }
+
+    .waxa-stitch-tip {
+        display: none;
+    }
+
+    .waxa-stitch-track {
         padding: 4px 14px 10px;
     }
 
@@ -2933,23 +3026,31 @@
         border-radius: 8px;
     }
 
-    /* The name column is the first thing to go: the bar and the timing carry
-       the information a phone user actually needs here. */
-    .waxa-stitch-row {
-        grid-template-columns: 26px minmax(0, 1fr) 76px;
-        gap: 6px;
+    .waxa-stitch-transport {
+        padding: 6px 12px 0;
     }
 
-    .waxa-stitch-order {
-        display: none;
+    .waxa-stitch-track {
+        padding: 4px 12px 8px;
+    }
+
+    /* Sideways, with a snap, so a flick lands on a clip edge rather than
+       halfway through one. */
+    .waxa-stitch-clips {
+        gap: 8px;
+        scroll-snap-type: x proximity;
+    }
+
+    .waxa-stitch-clip {
+        scroll-snap-align: start;
+    }
+
+    .waxa-stitch-clip-body {
+        height: 52px;
     }
 
     .waxa-stitch-name {
         display: none;
-    }
-
-    .waxa-stitch-bar {
-        height: 40px;
     }
 
     .waxa-assets-modal.waxa-assets-stitch .waxa-assets-footer {

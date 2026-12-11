@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.0";
+const PLUGIN_VERSION = "0.6.1";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -278,8 +278,12 @@ const STRINGS = {
         stitchNeedTwo: "至少要选 2 段视频才能拼接。",
         stitchTooMany: "最多拼 {max} 段，当前选了 {n} 段。",
         stitchReorder: "拖动调整顺序",
-        stitchTrimHint: "拖动两端修剪入点 / 出点，拖动左侧手柄调整顺序",
+        stitchTrimHint: "拖动两端修剪入点 / 出点，拖动片段本身调整顺序",
         stitchPreviewOf: "预览 {i} / {n}",
+        stitchPlay: "播放整条时间轴",
+        stitchPause: "暂停",
+        stitchRewind: "回到开头",
+        stitchTip: "拖动片段排顺序 · 拖两端修剪 · 点一下定位",
         stitchSettings: "输出设置",
         stitchSettingsDone: "完成",
         stitchSize: "输出尺寸",
@@ -578,8 +582,12 @@ const STRINGS = {
         stitchNeedTwo: "Pick at least two clips to join.",
         stitchTooMany: "At most {max} clips; {n} are selected.",
         stitchReorder: "Drag to reorder",
-        stitchTrimHint: "Drag the two ends to trim in / out, drag the handle to reorder",
+        stitchTrimHint: "Drag the two ends to trim in / out, drag the clip to reorder",
         stitchPreviewOf: "Preview {i} / {n}",
+        stitchPlay: "Play the whole timeline",
+        stitchPause: "Pause",
+        stitchRewind: "Back to start",
+        stitchTip: "Drag clips to reorder · drag the ends to trim · click to seek",
         stitchSettings: "Output settings",
         stitchSettingsDone: "Done",
         stitchSize: "Output size",
@@ -5010,17 +5018,34 @@ async function openStitchDialog(current) {
 
     const stage = element("div", "waxa-stitch-stage");
     const video = element("video", "waxa-stitch-video");
-    video.controls = true;
+    // No native controls: their scrub bar is the length of one source file,
+    // which reads as a lie about where we are in the cut.
+    video.controls = false;
     video.playsInline = true;
     video.preload = "auto";
     const badge = element("div", "waxa-stitch-badge");
     stage.append(video, badge);
 
+    const transport = element("div", "waxa-stitch-transport");
+    const playButton = element("button", "waxa-stitch-play", "▶");
+    playButton.type = "button";
+    playButton.title = T.stitchPlay;
+    playButton.setAttribute("aria-label", T.stitchPlay);
+    const rewindButton = element("button", "waxa-stitch-rewind", "⏮");
+    rewindButton.type = "button";
+    rewindButton.title = T.stitchRewind;
+    rewindButton.setAttribute("aria-label", T.stitchRewind);
+    const clock = element("span", "waxa-stitch-clock");
+    const tip = element("span", "waxa-stitch-tip", T.stitchTip);
+    transport.append(playButton, rewindButton, clock, tip);
+
     const edit = element("div", "waxa-stitch-edit");
-    const list = element("div", "waxa-stitch-list");
+    const track = element("div", "waxa-stitch-track");
+    const list = element("div", "waxa-stitch-clips");
+    track.append(list);
     const settings = element("div", "waxa-stitch-settings");
     settings.hidden = true;
-    edit.append(list, settings);
+    edit.append(track, settings);
 
     const status = element("div", "waxa-stitch-status");
     status.hidden = true;
@@ -5047,6 +5072,7 @@ async function openStitchDialog(current) {
     let sequenceOn = false;
     let seekTimer = 0;
     let seekToken = 0;
+    let raf = 0;
 
     /*
      * Seeking is the whole point of this preview and it is easy to get wrong:
@@ -5114,6 +5140,29 @@ async function openStitchDialog(current) {
             .replace("{n}", String(view.clips.length));
     };
 
+    const spanOf = (clip) => Math.max(0, clip.out - clip.in);
+    const totalSpan = () =>
+        view.clips.reduce((sum, clip) => sum + spanOf(clip), 0);
+    const startOf = (index) => {
+        let sum = 0;
+        for (let i = 0; i < index && i < view.clips.length; i += 1) {
+            sum += spanOf(view.clips[i]);
+        }
+        return sum;
+    };
+
+    // Where we are in the cut, not in the file under the element.
+    const playheadTime = () => {
+        const clip = view.clips[view.index];
+        if (!clip) return 0;
+        const local = Math.min(Math.max(video.currentTime - clip.in, 0), spanOf(clip));
+        return startOf(view.index) + local;
+    };
+
+    const paintClock = () => {
+        clock.textContent = `${clockText(playheadTime())} / ${clockText(totalSpan())}`;
+    };
+
     const seekPreview = (index, time) => {
         window.clearTimeout(seekTimer);
         seekTimer = window.setTimeout(() => {
@@ -5121,19 +5170,36 @@ async function openStitchDialog(current) {
             seekVideo(time);
             view.index = index;
             paintBadge();
+            paintAll();
         }, 60);
     };
 
-    const playFrom = (index) => {
+    const stopSequence = () => {
+        sequenceOn = false;
+        video.pause();
+        setPlayIcon(false);
+        paintAll();
+    };
+
+    const setPlayIcon = (playing) => {
+        playButton.textContent = playing ? "⏸" : "▶";
+        playButton.title = playing ? T.stitchPause : T.stitchPlay;
+        playButton.setAttribute(
+            "aria-label",
+            playing ? T.stitchPause : T.stitchPlay,
+        );
+    };
+
+    const playFrom = (index, startTime) => {
         if (index >= view.clips.length) {
-            sequenceOn = false;
-            video.pause();
+            stopSequence();
             return;
         }
         const clip = view.clips[index];
         const changed = loadedIndex !== index;
         view.index = index;
         paintBadge();
+        paintAll();
         switching = true;
         chaining = true;
         if (changed) {
@@ -5141,7 +5207,7 @@ async function openStitchDialog(current) {
             video.pause();
             loadClip(index);
         }
-        seekVideo(clip.in + 0.001, () => {
+        seekVideo(startTime ?? clip.in + 0.001, () => {
             chaining = false;
             const started = video.play();
             if (started?.catch) started.catch(() => {});
@@ -5151,9 +5217,74 @@ async function openStitchDialog(current) {
         });
     };
 
+    /*
+     * Where ▶ starts from. Not just "wherever the playhead happens to be":
+     * clicking a clip previews that frame, and after a trim the film starts
+     * over, because that is the check an edit needs. Pausing parks the anchor
+     * where playback stopped so ▶ resumes instead of jumping.
+     */
+    const anchorHere = () => {
+        view.anchor = { index: view.index, time: video.currentTime };
+    };
+
+    const anchorStart = () => {
+        view.anchor = { index: 0, time: view.clips[0]?.in ?? 0 };
+    };
+
+    // ▶ plays from the anchor to the end of the cut, then rewinds, so pressing
+    // it twice never leaves you wondering which clip came first.
+    const togglePlay = () => {
+        if (!video.paused) {
+            sequenceOn = false;
+            video.pause();
+            setPlayIcon(false);
+            anchorHere();
+            return;
+        }
+        const anchor = view.anchor || { index: 0, time: view.clips[0]?.in ?? 0 };
+        const clip = view.clips[anchor.index];
+        if (!clip) return;
+        const settled =
+            loadedIndex === anchor.index &&
+            Math.abs(video.currentTime - anchor.time) < 0.08;
+        if (!settled) {
+            playFrom(anchor.index, Math.min(clip.out, Math.max(clip.in, anchor.time)));
+            return;
+        }
+        const local = loadedIndex === view.index ? video.currentTime : clip.in;
+        if (local >= clip.out - 0.05) {
+            const next = view.index + 1;
+            if (next < view.clips.length) {
+                playFrom(next, view.clips[next].in + 0.001);
+                return;
+            }
+            playFrom(0, view.clips[0].in + 0.001);
+            return;
+        }
+        sequenceOn = true;
+        const started = video.play();
+        if (started?.catch) started.catch(() => {});
+    };
+
+    const rewind = () => {
+        const clip = view.clips[0];
+        if (!clip) return;
+        sequenceOn = false;
+        video.pause();
+        setPlayIcon(false);
+        anchorStart();
+        view.index = 0;
+        paintBadge();
+        loadClip(0);
+        seekVideo(clip.in + 0.001);
+        paintAll();
+    };
+
     video.addEventListener("play", () => {
         // playFrom already put the playhead exactly at the in point.
         sequenceOn = true;
+        setPlayIcon(true);
+        startTick();
         if (switching) return;
         const clip = view.clips[view.index];
         if (!clip) return;
@@ -5171,39 +5302,161 @@ async function openStitchDialog(current) {
         // to the next clip does not, and neither does one already undone by a
         // restart in the same tick.
         if (video.paused === false) return;
-        if (!switching && !chaining) sequenceOn = false;
+        if (switching || chaining) return;
+        sequenceOn = false;
+        setPlayIcon(false);
+        paintAll();
     });
 
     video.addEventListener("timeupdate", () => {
+        paintClock();
+        paintPlayhead();
         if (!sequenceOn) return;
         const clip = view.clips[view.index];
         if (!clip) return;
-        if (video.currentTime >= clip.out - 0.04) playFrom(view.index + 1);
+        if (video.currentTime < clip.out - 0.04) return;
+        const next = view.index + 1;
+        if (next < view.clips.length) playFrom(next, view.clips[next].in + 0.001);
+        else {
+            // Back to the first frame, so the next ▶ shows the whole cut.
+            stopSequence();
+            rewind();
+            startTick();
+        }
     });
+
+    // A seek that lands while nothing is playing still has to move the line.
+    video.addEventListener("seeked", () => {
+        paintPlayhead();
+        paintClock();
+    });
+
+    // currentTime only reports at ~4 Hz; the playhead should not stutter.
+    const startTick = () => {
+        window.cancelAnimationFrame(raf);
+        const step = () => {
+            if (!video.isConnected) return;
+            paintPlayhead();
+            paintClock();
+            if (video.paused) return;
+            followCurrent();
+            raf = window.requestAnimationFrame(step);
+        };
+        raf = window.requestAnimationFrame(step);
+    };
+
+    playButton.addEventListener("click", togglePlay);
+    rewindButton.addEventListener("click", rewind);
 
     // --------------------------------------------------------------- timeline
 
-    const paintRow = (index) => {
+    /*
+     * A storyboard, not a list: clips sit left to right like every editor's
+     * timeline, because "which one comes first" is the question this window
+     * exists to answer. Width follows the trimmed length, so the strip reads as
+     * the finished film; while a trim is being dragged the block widens back to
+     * its source so the part being thrown away stays visible.
+     */
+    const MIN_CLIP_PX = 84;
+    const MAX_CLIP_PX = 420;
+
+    const scalePx = () => {
+        const longest = Math.max(1, ...view.clips.map((clip) => clip.duration));
+        // A phone shows about two clips at a time; that is what makes the strip
+        // scrollable instead of one block filling the whole width.
+        const phone = window.matchMedia("(max-width: 560px)").matches;
+        const room = phone ? 150 : 320;
+        return Math.min(phone ? 64 : 110, Math.max(phone ? 9 : 14, room / longest));
+    };
+
+    const paintClip = (index) => {
         const entry = rows[index];
         const clip = view.clips[index];
         if (!entry || !clip) return;
-        const scale = 100 / Math.max(0.001, clip.duration);
-        entry.range.style.left = `${(clip.in * scale).toFixed(3)}%`;
-        entry.range.style.width = `${((clip.out - clip.in) * scale).toFixed(3)}%`;
-        entry.timing.textContent = `${clockText(clip.out - clip.in)} / ${clockText(
-            clip.duration,
-        )}`;
+        const source = entry.trimming;
+        const start = source ? 0 : clip.in;
+        const length = Math.max(0.01, source ? clip.duration : spanOf(clip));
+        const width = Math.max(
+            MIN_CLIP_PX,
+            Math.min(MAX_CLIP_PX, length * scalePx()),
+        );
+        entry.el.style.width = `${width.toFixed(1)}px`;
+        entry.window = { start, length };
+        const left = ((clip.in - start) / length) * 100;
+        const right = ((clip.out - start) / length) * 100;
+        entry.range.style.left = `${left.toFixed(3)}%`;
+        entry.range.style.width = `${Math.max(0.4, right - left).toFixed(3)}%`;
+        entry.timing.textContent = `${clockText(spanOf(clip))} / ${clockText(clip.duration)}`;
+        entry.el.classList.toggle("is-source", source);
+        entry.el.classList.toggle("is-current", index === view.index);
     };
 
     const paintAll = () => {
-        view.clips.forEach((_, index) => paintRow(index));
+        view.clips.forEach((_, index) => paintClip(index));
+        paintPlayhead();
+    };
+
+    const paintPlayhead = () => {
+        const entry = rows[view.index];
+        const clip = view.clips[view.index];
+        if (!entry?.window || !clip) return;
+        const { start, length } = entry.window;
+        const time = Math.min(Math.max(video.currentTime, start), start + length);
+        entry.playhead.style.left = `${(((time - start) / length) * 100).toFixed(3)}%`;
     };
 
     const paintSubtitle = () => {
-        const total = view.clips.reduce((sum, clip) => sum + (clip.out - clip.in), 0);
         subtitle.textContent = T.stitchSubtitle
             .replace("{n}", String(view.clips.length))
-            .replace("{time}", clockText(total));
+            .replace("{time}", clockText(totalSpan()));
+    };
+
+    // Keep the playing clip on screen when the strip is wider than the phone.
+    let followTimer = 0;
+    const followCurrent = () => {
+        if (followTimer) return;
+        followTimer = window.setTimeout(() => {
+            followTimer = 0;
+            const entry = rows[view.index];
+            if (!entry) return;
+            const left = entry.el.offsetLeft;
+            const right = left + entry.el.offsetWidth;
+            const seenLeft = track.scrollLeft;
+            const seenRight = seenLeft + track.clientWidth;
+            if (left < seenLeft || right > seenRight) {
+                track.scrollTo({
+                    left: Math.max(0, left - 12),
+                    behavior: "smooth",
+                });
+            }
+        }, 120);
+    };
+
+    /** Fraction of the way into the block at this x, as a source time. */
+    const timeAt = (index, clientX) => {
+        const entry = rows[index];
+        const clip = view.clips[index];
+        if (!entry?.window || !clip) return null;
+        const rect = entry.body.getBoundingClientRect();
+        if (!rect.width) return null;
+        const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+        const raw = entry.window.start + ratio * entry.window.length;
+        return Math.min(clip.out, Math.max(clip.in, raw));
+    };
+
+    const scrubAt = (index, clientX) => {
+        const time = timeAt(index, clientX);
+        if (time === null) return;
+        sequenceOn = false;
+        video.pause();
+        setPlayIcon(false);
+        view.index = index;
+        view.anchor = { index, time };
+        paintBadge();
+        loadClip(index);
+        seekVideo(time);
+        paintAll();
+        paintClock();
     };
 
     const beginTrim = (event, index, side) => {
@@ -5214,16 +5467,23 @@ async function openStitchDialog(current) {
         if (!entry || !clip) return;
         video.pause();
         sequenceOn = false;
-        const rect = entry.bar.getBoundingClientRect();
-        if (!rect.width) return;
-        entry.row.classList.add("is-trimming");
+        setPlayIcon(false);
+        entry.trimming = true;
+        entry.el.classList.add("is-trimming");
+        paintClip(index);
+        const rect = entry.body.getBoundingClientRect();
+        if (!rect.width) {
+            entry.trimming = false;
+            paintClip(index);
+            return;
+        }
+        const perPx = clip.duration / rect.width;
 
         const move = (moveEvent) => {
-            const ratio = Math.min(
-                1,
-                Math.max(0, (moveEvent.clientX - rect.left) / rect.width),
+            const time = Math.min(
+                clip.duration,
+                Math.max(0, (moveEvent.clientX - rect.left) * perPx),
             );
-            const time = ratio * clip.duration;
             if (side === "in") {
                 clip.in = Math.max(0, Math.min(clip.out - STITCH_MIN_CLIP, time));
             } else {
@@ -5232,8 +5492,9 @@ async function openStitchDialog(current) {
                     Math.max(clip.in + STITCH_MIN_CLIP, time),
                 );
             }
-            paintRow(index);
+            paintClip(index);
             paintSubtitle();
+            paintClock();
             seekPreview(
                 index,
                 side === "in" ? clip.in : Math.max(clip.in, clip.out - 0.05),
@@ -5243,71 +5504,108 @@ async function openStitchDialog(current) {
             window.removeEventListener("pointermove", move);
             window.removeEventListener("pointerup", finish);
             window.removeEventListener("pointercancel", finish);
-            entry.row.classList.remove("is-trimming");
+            entry.trimming = false;
+            entry.el.classList.remove("is-trimming");
+            // The cut changed shape: ▶ starts over so the order is checkable.
+            anchorStart();
+            paintClip(index);
+            paintSubtitle();
+            paintAll();
+            paintClock();
         };
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", finish);
         window.addEventListener("pointercancel", finish);
     };
 
-    const beginReorder = (event, index) => {
+    /*
+     * One gesture per block: a short press is a seek, a drag is a reorder. The
+     * 6px threshold keeps a tap on a phone from being read as a move.
+     */
+    const beginDrag = (event, index) => {
+        if (event.button && event.button !== 0) return;
+        const entry = rows[index];
+        if (!entry) return;
         event.preventDefault();
+        const startX = event.clientX;
+        const startY = event.clientY;
+        let moved = false;
         let drop = index;
-        rows.forEach((entry) => entry.row.classList.remove("is-drop"));
-        rows[index]?.row.classList.add("is-lifted");
 
         const move = (moveEvent) => {
+            if (!moved) {
+                if (
+                    Math.abs(moveEvent.clientX - startX) < 6 &&
+                    Math.abs(moveEvent.clientY - startY) < 6
+                ) {
+                    return;
+                }
+                moved = true;
+                sequenceOn = false;
+                video.pause();
+                setPlayIcon(false);
+                entry.el.classList.add("is-lifted");
+            }
             drop = rows.length;
             for (let i = 0; i < rows.length; i += 1) {
-                const rect = rows[i].row.getBoundingClientRect();
-                if (moveEvent.clientY < rect.top + rect.height / 2) {
+                const rect = rows[i].el.getBoundingClientRect();
+                if (moveEvent.clientX < rect.left + rect.width / 2) {
                     drop = i;
                     break;
                 }
             }
-            rows.forEach((entry, i) =>
-                entry.row.classList.toggle("is-drop", i === drop),
+            rows.forEach((row, i) =>
+                row.el.classList.toggle("is-drop", i === drop && i !== index),
             );
+            followDrag(moveEvent.clientX);
         };
-        const finish = () => {
+        const finish = (upEvent) => {
             window.removeEventListener("pointermove", move);
             window.removeEventListener("pointerup", finish);
             window.removeEventListener("pointercancel", finish);
-            rows.forEach((entry) => entry.row.classList.remove("is-drop", "is-lifted"));
+            rows.forEach((row) => row.el.classList.remove("is-drop", "is-lifted"));
+            if (!moved) {
+                scrubAt(index, upEvent.clientX);
+                return;
+            }
             if (drop === index || drop === index + 1) return;
             const activeId = view.clips[view.index]?.id;
-            const [moved] = view.clips.splice(index, 1);
-            view.clips.splice(drop > index ? drop - 1 : drop, 0, moved);
+            const [movedClip] = view.clips.splice(index, 1);
+            view.clips.splice(drop > index ? drop - 1 : drop, 0, movedClip);
+            view.index = Math.max(
+                0,
+                view.clips.findIndex((clip) => clip.id === activeId),
+            );
             renderList();
-            const next = view.clips.findIndex((clip) => clip.id === activeId);
-            view.index = next >= 0 ? next : 0;
             paintBadge();
-            paintSubtitle();
         };
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", finish);
         window.addEventListener("pointercancel", finish);
+    };
+
+    // Auto-scroll while dragging near either edge of the strip.
+    const followDrag = (clientX) => {
+        const rect = track.getBoundingClientRect();
+        if (clientX > rect.right - 48) track.scrollLeft += 14;
+        else if (clientX < rect.left + 48) track.scrollLeft -= 14;
     };
 
     function renderList() {
         rows.length = 0;
         list.replaceChildren();
         view.clips.forEach((clip, index) => {
-            const row = element("div", "waxa-stitch-row");
-            row.dataset.index = String(index);
+            const el = element("div", "waxa-stitch-clip");
+            el.dataset.index = String(index);
 
-            const grip = element("button", "waxa-stitch-grip", "⠿");
-            grip.type = "button";
-            grip.title = T.stitchReorder;
-            grip.setAttribute("aria-label", T.stitchReorder);
-            grip.addEventListener("pointerdown", (event) =>
-                beginReorder(event, index),
-            );
-
+            const head = element("div", "waxa-stitch-clip-head");
             const order = element("span", "waxa-stitch-order", String(index + 1));
+            const timing = element("span", "waxa-stitch-timing");
+            head.append(order, timing);
 
-            const bar = element("div", "waxa-stitch-bar");
+            const body = element("div", "waxa-stitch-clip-body");
             const range = element("div", "waxa-stitch-range");
+            const playhead = element("div", "waxa-stitch-playhead");
             const inHandle = element("button", "waxa-stitch-handle is-in");
             inHandle.type = "button";
             inHandle.setAttribute("aria-label", T.stitchTrimHint);
@@ -5320,21 +5618,19 @@ async function openStitchDialog(current) {
             outHandle.addEventListener("pointerdown", (event) =>
                 beginTrim(event, index, "out"),
             );
-            range.append(inHandle, outHandle);
-            bar.append(range);
+            body.append(range, playhead, inHandle, outHandle);
+            body.addEventListener("pointerdown", (event) => beginDrag(event, index));
 
-            const meta = element("div", "waxa-stitch-meta");
             const name = element("div", "waxa-stitch-name", clip.name || "");
             name.title = clip.name || "";
-            const timing = element("div", "waxa-stitch-timing");
-            meta.append(name, timing);
 
-            row.append(grip, order, bar, meta);
-            list.append(row);
-            rows.push({ row, bar, range, timing });
+            el.append(head, body, name);
+            list.append(el);
+            rows.push({ el, body, range, playhead, timing, trimming: false, window: null });
         });
         paintAll();
         paintSubtitle();
+        paintClock();
     }
 
     // --------------------------------------------------------------- settings
@@ -5435,7 +5731,7 @@ async function openStitchDialog(current) {
     buildButton.type = "button";
 
     footer.append(settingsButton, exportButton, buildButton);
-    modal.append(header, stage, edit, status, footer);
+    modal.append(header, stage, transport, edit, status, footer);
     backdrop.append(modal);
     document.body.append(backdrop);
 
@@ -5455,6 +5751,8 @@ async function openStitchDialog(current) {
     const destroy = () => {
         window.clearTimeout(pollTimer);
         window.clearTimeout(seekTimer);
+        window.clearTimeout(followTimer);
+        window.cancelAnimationFrame(raf);
         video.pause();
         video.removeAttribute("src");
         video.load();
