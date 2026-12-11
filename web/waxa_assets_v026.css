@@ -1408,6 +1408,7 @@
 .waxa-assets-settingsgroup {
     display: flex;
     flex-direction: column;
+    gap: 8px;
     padding: 12px;
     border: 1px solid var(--border-color, #3c3c3c);
     border-radius: 9px;
@@ -1415,6 +1416,18 @@
 
 .waxa-assets-settingsgroup[hidden] {
     display: none;
+}
+
+/* The link inside the settings dialog may be a plain text link or a button. */
+.waxa-assets-settingsgroup .waxa-civitai-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--waxa-accent, #4a9eff);
+    font: inherit;
+    text-align: left;
+    text-decoration: underline;
+    cursor: pointer;
 }
 
 /* Rubber band for drag selection. */

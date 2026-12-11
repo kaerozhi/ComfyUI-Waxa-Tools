@@ -53,6 +53,8 @@ const STRINGS = {
         apiKey: "API Key",
         getKey: "获取 Key",
         keySaved: "已保存，留空则继续使用",
+        keyMissing: "还没有配置 Token，请到资产管理器的设置里填写并验证。",
+        openSettings: "打开设置…",
         keyPlaceholder: "粘贴 Civitai API Key",
         keyHint: "Key 只保存在本机 user/default/comfyui-waxa-tools/civitai.json；登录 civitai.com 的网页会话不能代替它。",
         test: "测试连接",
@@ -128,6 +130,8 @@ const STRINGS = {
         apiKey: "API Key",
         getKey: "Get a key",
         keySaved: "Saved — leave blank to keep it",
+        keyMissing: "No token yet. Add and verify one in the asset manager's settings.",
+        openSettings: "Open settings…",
         keyPlaceholder: "Paste your Civitai API key",
         keyHint: "The key stays in user/default/comfyui-waxa-tools/civitai.json on this machine. A civitai.com browser session cannot replace it.",
         test: "Test connection",
@@ -714,6 +718,12 @@ async function quickPublish(asset) {
 
 function closeDialog() {
     if (!state.dialog) return;
+    // The token hint listener belongs to this dialog instance; a stale one would
+    // keep writing into removed nodes.
+    globalThis.document.removeEventListener(
+        "waxa:publish-settings",
+        state.dialog.onSettings,
+    );
     state.dialog.backdrop.remove();
     state.dialog = null;
 }
@@ -834,18 +844,13 @@ async function openPublishDialog(asset) {
     assetBox.append(thumb, assetMeta);
     body.append(assetBox);
 
-    const keyInput = element("input", "waxa-civitai-input");
-    keyInput.type = "password";
-    keyInput.autocomplete = "off";
-    keyInput.spellcheck = false;
-    keyInput.placeholder = state.settings.has_key
-        ? `${T.keySaved} (${state.settings.key_hint})`
-        : T.keyPlaceholder;
-
+    // The token lives in the asset manager's settings dialog, together with the
+    // other publish targets. This dialog only offers to open it when the token
+    // is missing, and re-tests the saved key on demand.
     const keyRow = element("div", "waxa-civitai-key-row");
     const testButton = element("button", "waxa-civitai-button secondary", T.test);
     testButton.type = "button";
-    keyRow.append(keyInput, testButton);
+    keyRow.append(testButton);
 
     const keyField = element("div", "waxa-civitai-field");
     const keyLabel = element("span", "waxa-civitai-label");
@@ -855,8 +860,41 @@ async function openPublishDialog(asset) {
     keyLink.target = "_blank";
     keyLink.rel = "noreferrer";
     keyLabel.append(keyLink);
-    keyField.append(keyLabel, keyRow, element("span", "waxa-civitai-hint", T.keyHint));
+    const settingsLink = element("button", "waxa-civitai-link", T.openSettings);
+    settingsLink.type = "button";
+    settingsLink.addEventListener("click", () => {
+        document.dispatchEvent(new CustomEvent("waxa:open-settings"));
+    });
+    const keyHint = element(
+        "span",
+        "waxa-civitai-hint",
+        state.settings.has_key
+            ? `${T.keySaved} (${state.settings.key_hint})`
+            : T.keyMissing,
+    );
+    const paintKeyState = () => {
+        const has = hasConfiguredKey(state.settings);
+        keyHint.textContent = has
+            ? `${T.keySaved} (${state.settings.key_hint})`
+            : T.keyMissing;
+        settingsLink.hidden = has;
+    };
+    paintKeyState();
+    keyField.append(keyLabel, keyHint, keyRow, settingsLink);
     body.append(keyField);
+
+    // Coming back from the settings dialog: pick up a token saved there.
+    const onSettings = async () => {
+        try {
+            state.settings = await requestJson(`${API_BASE}/settings`, {
+                timeoutMs: 8000,
+            });
+            paintKeyState();
+        } catch {
+            // Keep the old hint if the backend does not answer.
+        }
+    };
+    document.addEventListener("waxa:publish-settings", onSettings);
 
     const titleInput = element("input", "waxa-civitai-input");
     titleInput.value = asset.title || stripExtension(asset.filename);
@@ -970,7 +1008,15 @@ async function openPublishDialog(asset) {
     dialog.append(header, body, footer);
     backdrop.append(dialog);
     document.body.append(backdrop);
-    state.dialog = { backdrop, dialog, status, publishButton, cancel, testButton };
+    state.dialog = {
+        backdrop,
+        dialog,
+        status,
+        publishButton,
+        cancel,
+        testButton,
+        onSettings,
+    };
 
     const onKeyDown = (event) => {
         if (event.key === "Escape") {
@@ -987,15 +1033,14 @@ async function openPublishDialog(asset) {
         titleInput.focus();
         titleInput.select();
     } else {
-        keyInput.focus();
+        settingsLink.focus();
     }
 
     testButton.addEventListener("click", async () => {
         if (testButton.disabled) return;
-        const typed = keyInput.value.trim();
-        if (!typed && !hasConfiguredKey(state.settings)) {
+        if (!hasConfiguredKey(state.settings)) {
             setStatus(dialogStatus(), T.missingKey, "error");
-            keyInput.focus();
+            settingsLink.focus();
             return;
         }
         testButton.disabled = true;
@@ -1054,7 +1099,6 @@ async function openPublishDialog(asset) {
                     method: "POST",
                     timeoutMs: 19000,
                     body: JSON.stringify({
-                        api_key: typed || undefined,
                         proxy: proxyInput.value.trim(),
                     }),
                 }),
@@ -1079,24 +1123,20 @@ async function openPublishDialog(asset) {
                     "success",
                 );
             }
-            if (typed) {
-                try {
-                    state.settings = await requestJson(`${API_BASE}/settings`, {
-                        method: "POST",
-                        timeoutMs: 8000,
-                        body: JSON.stringify({
-                            api_key: typed,
-                            proxy: proxyInput.value.trim(),
-                            embed_metadata: embedInputs.embed_metadata.checked,
-                            embed_prompt: embedInputs.embed_prompt.checked,
-                            embed_workflow: embedInputs.embed_workflow.checked,
-                        }),
-                    });
-                    keyInput.value = "";
-                    keyInput.placeholder = `${T.keySaved} (${state.settings.key_hint})`;
-                } catch {
-                    // Testing still succeeded even if the key could not be saved.
-                }
+            // Remember the options the user just tested with.
+            try {
+                state.settings = await requestJson(`${API_BASE}/settings`, {
+                    method: "POST",
+                    timeoutMs: 8000,
+                    body: JSON.stringify({
+                        proxy: proxyInput.value.trim(),
+                        embed_metadata: embedInputs.embed_metadata.checked,
+                        embed_prompt: embedInputs.embed_prompt.checked,
+                        embed_workflow: embedInputs.embed_workflow.checked,
+                    }),
+                });
+            } catch {
+                // Testing still succeeded even if the settings could not be saved.
             }
         } catch (error) {
             console.warn("[waxa] civitai connection test failed:", error);
@@ -1115,10 +1155,9 @@ async function openPublishDialog(asset) {
 
     publishButton.addEventListener("click", async () => {
         if (publishButton.disabled) return;
-        const typedKey = keyInput.value.trim();
-        if (!typedKey && !hasConfiguredKey(state.settings)) {
+        if (!hasConfiguredKey(state.settings)) {
             setStatus(dialogStatus(), T.missingKey, "error");
-            keyInput.focus();
+            settingsLink.focus();
             return;
         }
         if (state.backendVersion && state.backendVersion !== PLUGIN_VERSION) {
@@ -1148,7 +1187,6 @@ async function openPublishDialog(asset) {
             model_version_id: versionInput.value
                 ? Number(versionInput.value)
                 : undefined,
-            api_key: typedKey || undefined,
             proxy: proxyInput.value.trim() || undefined,
             embed_metadata: embedInputs.embed_metadata.checked,
             embed_prompt: embedInputs.embed_prompt.checked,
@@ -1179,22 +1217,19 @@ async function openPublishDialog(asset) {
             window.clearTimeout(stageTimer);
             window.clearInterval(ticker);
 
-            if (typedKey) {
-                try {
-                    state.settings = await requestJson(`${API_BASE}/settings`, {
-                        method: "POST",
-                        timeoutMs: 8000,
-                        body: JSON.stringify({
-                            api_key: typedKey,
-                            proxy: proxyInput.value.trim(),
-                            embed_metadata: embedInputs.embed_metadata.checked,
-                            embed_prompt: embedInputs.embed_prompt.checked,
-                            embed_workflow: embedInputs.embed_workflow.checked,
-                        }),
-                    });
-                } catch {
-                    // A failed save must not hide a successful publish.
-                }
+            try {
+                state.settings = await requestJson(`${API_BASE}/settings`, {
+                    method: "POST",
+                    timeoutMs: 8000,
+                    body: JSON.stringify({
+                        proxy: proxyInput.value.trim(),
+                        embed_metadata: embedInputs.embed_metadata.checked,
+                        embed_prompt: embedInputs.embed_prompt.checked,
+                        embed_workflow: embedInputs.embed_workflow.checked,
+                    }),
+                });
+            } catch {
+                // A failed save must not hide a successful publish.
             }
 
             const statusEl = dialogStatus();
@@ -1249,7 +1284,7 @@ async function openPublishDialog(asset) {
             setStatus(statusEl, error.message || T.unknown, "error");
             toast("error", T.failed, error.message || T.unknown);
             if (error.code === "missing_api_key" || error.status === 401) {
-                keyInput.focus();
+                settingsLink.focus();
             }
             publishButton.disabled = false;
             publishButton.textContent = T.publishButton;

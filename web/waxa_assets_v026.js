@@ -75,7 +75,17 @@ const STRINGS = {
         settingsHint:
             "不是每个人都要这些出口，所以默认按需开启；关掉后菜单项和快捷键一起消失。",
         settingsCivitai: "Civitai 发布",
-        settingsCivitaiHint: "右键菜单的「发布 / 快速发布」与灯箱里的 P",
+        settingsCivitaiHint: "右键菜单的「发布 / 快速发布」与灯箱里的 P；需要先验证 Token",
+        civitaiKey: "Civitai API Token",
+        civitaiKeySaved: "Token 已保存，输入新值可覆盖",
+        civitaiKeyPlaceholder: "粘贴 API Token（Full access，含 MediaWrite）",
+        civitaiKeyHint: "在 civitai.com 的账号设置里生成。",
+        civitaiKeyLink: "去生成 →",
+        civitaiTest: "验证 Token",
+        civitaiTesting: "正在验证 Token…",
+        civitaiOk: "Token 可用",
+        civitaiFail: "Token 验证失败",
+        enableNeedsTest: "连接测试没有通过，功能保持关闭",
         settingsPiclist: "PicList 上传",
         settingsPiclistHint:
             "把资产直接送进本机 PicList（需在 PicList 设置 → 高级设置里开启上传 API）",
@@ -281,7 +291,17 @@ const STRINGS = {
         settingsHint:
             "Not everyone wants publish buttons, so both targets are opt-in here; turning one off also drops its menu entries and shortcut.",
         settingsCivitai: "Civitai publishing",
-        settingsCivitaiHint: "The Publish / Quick publish menu items and P in the lightbox",
+        settingsCivitaiHint: "The Publish / Quick publish menu items and P in the lightbox; the token must verify first",
+        civitaiKey: "Civitai API token",
+        civitaiKeySaved: "Token saved — type a new one to replace it",
+        civitaiKeyPlaceholder: "Paste an API token (Full access, incl. MediaWrite)",
+        civitaiKeyHint: "Create one in your civitai.com account settings.",
+        civitaiKeyLink: "Open account →",
+        civitaiTest: "Verify token",
+        civitaiTesting: "Verifying token…",
+        civitaiOk: "Token works",
+        civitaiFail: "Token check failed",
+        enableNeedsTest: "Connection test did not pass, so the target stays off",
         settingsPiclist: "PicList upload",
         settingsPiclistHint:
             "Send assets straight to your local PicList (enable its upload API under Settings → Advanced)",
@@ -1101,12 +1121,24 @@ function switchRow(label, hint, checked, onToggle) {
     const box = element("input");
     box.type = "checkbox";
     box.checked = checked;
-    box.addEventListener("change", () => onToggle(box.checked));
+    box.addEventListener("change", () => onToggle(box.checked, box));
     const text = element("span", "waxa-assets-switchtext");
     text.append(element("strong", "", label));
     if (hint) text.append(element("span", "waxa-assets-hint", hint));
     row.append(box, text);
     return row;
+}
+
+/**
+ * Credentials for one target, shown under its switch.
+ *
+ * A target only switches on after its connection test passes: a publish menu
+ * entry that fails on click is worse than no entry at all.
+ */
+function targetSection(fields) {
+    const box = element("div", "waxa-assets-settingsgroup");
+    box.append(...fields);
+    return box;
 }
 
 /**
@@ -1140,27 +1172,90 @@ async function openSettingsDialog() {
     const status = element("div", "waxa-assets-status");
     const footer = element("div", "waxa-assets-footer");
 
+    const say = (kind, text) => {
+        status.dataset.kind = kind;
+        status.textContent = text;
+    };
+
     const patch = async (payload) => {
+        const saved = await apiJson(PUBLISH_SETTINGS_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+        });
+        state.publishSettings = null;
+        await loadPublishSettings(true);
+        return saved;
+    };
+
+    // ---------------------------------------------------------------- Civitai
+    let civitaiSettings = null;
+    try {
+        civitaiSettings = await apiJson("/waxa/civitai/settings");
+    } catch {
+        civitaiSettings = null;
+    }
+    const civitaiKey = element("input", "waxa-assets-input");
+    civitaiKey.type = "password";
+    civitaiKey.autocomplete = "off";
+    civitaiKey.spellcheck = false;
+    civitaiKey.value = "";
+    civitaiKey.placeholder =
+        civitaiSettings?.key_hint || civitaiSettings?.has_env_key
+            ? T.civitaiKeySaved
+            : T.civitaiKeyPlaceholder;
+
+    const civitaiHint = element("p", "waxa-assets-hint", T.civitaiKeyHint);
+    const civitaiLink = element("a", "waxa-civitai-link", ` ${T.civitaiKeyLink}`);
+    civitaiLink.href = "https://civitai.com/user/account";
+    civitaiLink.target = "_blank";
+    civitaiLink.rel = "noreferrer";
+    civitaiHint.append(civitaiLink);
+
+    const civitaiBox = targetSection([
+        editorField(T.civitaiKey, civitaiKey),
+        civitaiHint,
+    ]);
+
+    /** Save the typed token (if any), then ask Civitai whether it works. */
+    const testCivitai = async () => {
+        const typed = civitaiKey.value.trim();
+        if (typed) {
+            try {
+                await apiJson("/waxa/civitai/settings", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ api_key: typed }),
+                });
+                civitaiKey.value = "";
+                civitaiKey.placeholder = T.civitaiKeySaved;
+            } catch (error) {
+                say("error", error.message || String(error));
+                return false;
+            }
+        }
+        say("info", T.civitaiTesting);
         try {
-            const saved = await apiJson(PUBLISH_SETTINGS_URL, {
+            const result = await apiJson("/waxa/civitai/whoami", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
+                body: JSON.stringify({}),
             });
-            state.publishSettings = null;
-            await loadPublishSettings(true);
-            void saved;
-            status.dataset.kind = "info";
-            status.textContent = T.piclistSaved;
+            if (result && result.verified === false) {
+                say("error", `${T.civitaiFail} · ${result.warning || ""}`);
+                return false;
+            }
+            const who = result?.username ? ` · ${result.username}` : "";
+            say("success", `${T.civitaiOk}${who}`);
+            return true;
         } catch (error) {
-            status.dataset.kind = "error";
-            status.textContent = error.message || String(error);
+            say("error", `${T.civitaiFail} · ${error.message || String(error)}`);
+            return false;
         }
     };
 
-    const piclistBox = element("div", "waxa-assets-settingsgroup");
-    piclistBox.hidden = !current.piclist.enabled;
-
+    // ---------------------------------------------------------------- PicList
+    const piclistBox = targetSection([]);
     const urlInput = element("input", "waxa-assets-input");
     urlInput.value = current.piclist.url;
     urlInput.placeholder = PICLIST_DEFAULT_URL;
@@ -1174,7 +1269,6 @@ async function openSettingsDialog() {
     const configInput = element("input", "waxa-assets-input");
     configInput.value = current.piclist.config_name;
     configInput.placeholder = T.piclistConfig;
-
     piclistBox.append(
         editorField(T.piclistUrl, urlInput),
         editorField(T.piclistKey, keyInput),
@@ -1182,59 +1276,7 @@ async function openSettingsDialog() {
         editorField(T.piclistConfig, configInput),
     );
 
-    const testButton = element("button", "waxa-assets-button", T.piclistTest);
-    testButton.type = "button";
-    testButton.addEventListener("click", async () => {
-        testButton.disabled = true;
-        status.dataset.kind = "info";
-        status.textContent = T.piclistTesting;
-        try {
-            await patch({
-                piclist: {
-                    url: urlInput.value.trim(),
-                    key: keyInput.value.trim(),
-                    picbed: picbedInput.value.trim(),
-                    config_name: configInput.value.trim(),
-                },
-            });
-            keyInput.value = "";
-            const result = await apiJson("/waxa/publish/piclist/heartbeat", {
-                method: "POST",
-            });
-            status.dataset.kind = result?.ok ? "success" : "error";
-            status.textContent = result?.ok
-                ? `${T.piclistOk} · ${result.url || urlInput.value}`
-                : `${T.piclistFail} · ${result?.message || ""}`;
-        } catch (error) {
-            status.dataset.kind = "error";
-            status.textContent = error.message || String(error);
-        } finally {
-            testButton.disabled = false;
-        }
-    });
-
-    body.append(
-        switchRow(
-            T.settingsCivitai,
-            T.settingsCivitaiHint,
-            civitaiEnabled(),
-            (checked) => void patch({ civitai: { enabled: checked } }),
-        ),
-        switchRow(
-            T.settingsPiclist,
-            T.settingsPiclistHint,
-            current.piclist.enabled,
-            (checked) => {
-                piclistBox.hidden = !checked;
-                void patch({ piclist: { enabled: checked } });
-            },
-        ),
-        piclistBox,
-    );
-
-    const save = element("button", "waxa-assets-button", T.save);
-    save.type = "button";
-    save.addEventListener("click", async () => {
+    const savePiclist = async () => {
         await patch({
             piclist: {
                 url: urlInput.value.trim(),
@@ -1244,8 +1286,104 @@ async function openSettingsDialog() {
             },
         });
         keyInput.value = "";
+    };
+
+    const testPiclist = async () => {
+        say("info", T.piclistTesting);
+        try {
+            await savePiclist();
+            const result = await apiJson("/waxa/publish/piclist/heartbeat", {
+                method: "POST",
+            });
+            if (!result?.ok) {
+                say("error", `${T.piclistFail} · ${result?.message || ""}`);
+                return false;
+            }
+            say("success", `${T.piclistOk} · ${result.url || urlInput.value}`);
+            return true;
+        } catch (error) {
+            say("error", error.message || String(error));
+            return false;
+        }
+    };
+
+    // ---------------------------------------------------------------- switches
+    //
+    // Turning a target on runs its connection test first: an entry that fails
+    // on click is worse than no entry. A failed test leaves the switch off.
+    const enableTarget = async (box, test, enablePayload) => {
+        if (!box.checked) {
+            await patch(enablePayload(false)).catch((error) =>
+                say("error", error.message || String(error)),
+            );
+            return;
+        }
+        box.checked = false;
+        const ok = await test();
+        if (!ok) {
+            say("error", T.enableNeedsTest);
+            return;
+        }
+        box.checked = true;
+        try {
+            await patch(enablePayload(true));
+            say("success", T.piclistSaved);
+        } catch (error) {
+            box.checked = false;
+            say("error", error.message || String(error));
+        }
+    };
+
+    const civitaiSwitch = switchRow(
+        T.settingsCivitai,
+        T.settingsCivitaiHint,
+        civitaiEnabled(),
+        (checked, box) =>
+            void enableTarget(box, testCivitai, (enabled) => ({
+                civitai: { enabled },
+            })),
+    );
+    const piclistSwitch = switchRow(
+        T.settingsPiclist,
+        T.settingsPiclistHint,
+        current.piclist.enabled,
+        (checked, box) =>
+            void enableTarget(box, testPiclist, (enabled) => ({
+                piclist: { enabled },
+            })),
+    );
+
+    // Credentials stay visible even while a target is off: you need a working
+    // token before the switch can turn on, so hiding the field would trap you.
+    body.append(civitaiSwitch, civitaiBox, piclistSwitch, piclistBox);
+
+    const save = element("button", "waxa-assets-button", T.save);
+    save.type = "button";
+    save.addEventListener("click", async () => {
+        try {
+            await savePiclist();
+            say("success", T.piclistSaved);
+        } catch (error) {
+            say("error", error.message || String(error));
+        }
     });
-    footer.append(testButton, save);
+
+    const civitaiTest = element("button", "waxa-assets-button", T.civitaiTest);
+    civitaiTest.type = "button";
+    civitaiTest.addEventListener("click", async () => {
+        civitaiTest.disabled = true;
+        await testCivitai();
+        civitaiTest.disabled = false;
+    });
+    const piclistTest = element("button", "waxa-assets-button", T.piclistTest);
+    piclistTest.type = "button";
+    piclistTest.addEventListener("click", async () => {
+        piclistTest.disabled = true;
+        await testPiclist();
+        piclistTest.disabled = false;
+    });
+
+    footer.append(civitaiTest, piclistTest, save);
 
     modal.append(header, body, status, footer);
     backdrop.append(modal);
@@ -1255,6 +1393,11 @@ async function openSettingsDialog() {
     document.body.append(backdrop);
     state.tagDialog = { backdrop };
 }
+
+// The Civitai dialog points here instead of carrying its own token field.
+document.addEventListener("waxa:open-settings", () => {
+    void openSettingsDialog();
+});
 
 
 /**

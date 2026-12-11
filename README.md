@@ -83,14 +83,14 @@ ComfyUI 自带的资产面板只覆盖「本次会话」，排序字段有限，
 
 增删只动 PNG 文本块，不重新编码像素。图片超过 10 MB 或不是 PNG 时按原图上传（自动转 JPEG），元数据不再写入。
 
-需要 **Civitai API Key**（Full access，含 MediaWrite），首次发布时粘进窗口即可；Key 存在 `<ComfyUI>/user/default/comfyui-waxa-tools/civitai.json`，也可用环境变量 `CIVITAI_API_KEY`。
+需要 **Civitai API Key**（Full access，含 MediaWrite）。Token 和其他出口放在一起：在 ⚙ 设置里粘进去、点「验证 Token」，通过之后开关才能打开；发布窗口里只看得到当前用的是哪一把 Key，不再要求每次重填。Key 存在 `<ComfyUI>/user/default/comfyui-waxa-tools/civitai.json`，也可用环境变量 `CIVITAI_API_KEY`。
 
 **PicList 上传**（默认关）
 
 给本机 [PicList](https://piclist.cn) 图床用：写完博客要插图时，不必再手动拖一遍。
 
 - 先在 PicList 的 **设置 → 高级设置** 里开启上传 API（默认 `127.0.0.1:36677`）；
-- 在 ⚙ 设置里打开「PicList 上传」，地址留默认即可，远端访问才需要填上传密钥，图床 ID / 配置名可选（不填就用 PicList 当前默认目标）；
+- 在 ⚙ 设置里打开「PicList 上传」，地址留默认即可，远端访问才需要填上传密钥，图床 ID / 配置名可选（不填就用 PicList 当前默认目标）；开关会先测一次 `/heartbeat`，连不上就不打开；
 - 右键资产、灯箱里按 `U`，或选中多张后点批量条上的「上传到 PicList」，链接会自动复制到剪贴板。
 
 上传由 Python 侧代发：浏览器的跨域请求打不到 PicList，所以页面只传资产 ID，后端从库里取出真实路径，再一次性把文件列表交给 PicList——大图不会被读进内存，也不会被复制第二份。
