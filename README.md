@@ -35,8 +35,9 @@ custom_nodes/comfyui-waxa-tools/
 ├── web/
 │   ├── civitai_publish_v025.js # 资产视图右键菜单 + 发布窗口
 │   ├── civitai_v025.css
-│   ├── waxa_assets_v025.js     # 资产浏览器：瀑布流 / 灯箱 / 文件夹树 / 整理设置
-│   └── waxa_assets_v025.css
+│   ├── waxa_assets_v026.js     # 资产浏览器：瀑布流 / 灯箱 / 文件夹树 / 整理设置
+│   ├── waxa_assets_v026.css
+│   └── waxa_assets_page_v026.js # /waxa/assets 页面的入口（在 ComfyUI 里自动加载时不做任何事）
 ├── nodes/
 │   ├── __init__.py       # MODULES 列表，加节点改这里
 │   └── model_name.py     # Model Name Extractor
@@ -339,7 +340,7 @@ ComfyUI 的 `GET /api/assets` 只支持 `name / created_at / updated_at / size /
 
 ### 限制
 
-- 资产系统在源码里标注为 beta，接口随 ComfyUI 升级可能变；选择器集中在 `web/waxa_assets_v025.js` 顶部的 `UUID_RE` 和 `injectCard` / `ensureFilterBar`。
+- 资产系统在源码里标注为 beta，接口随 ComfyUI 升级可能变；选择器集中在 `web/waxa_assets_v026.js` 顶部的 `UUID_RE` 和 `injectCard` / `ensureFilterBar`。
 - 评分/标签只在本机数据库，不随图片文件走；换机器或删 `comfyui.db` 会丢。
 - 卡片只有在渲染出 `img` / `video` 之后才会注入星级，懒加载列表滚到才会出现，属正常。
 

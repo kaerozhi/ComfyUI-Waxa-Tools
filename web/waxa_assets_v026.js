@@ -2842,21 +2842,8 @@ function applyStandaloneShell() {
         document.head.append(icon);
     }
     icon.href = href;
-    // The dedicated page keeps its own address; only the in-ComfyUI view needs
-    // the query string pinned so a refresh reopens it after the router strips it.
-    if (new URLSearchParams(window.location.search).get("waxa") === "assets") {
-        return;
-    }
-    if (window.location.pathname.replace(/\/+$/, "").endsWith("/waxa/assets")) {
-        return;
-    }
-    try {
-        const url = new URL(window.location.href);
-        url.searchParams.set("waxa", "assets");
-        history.replaceState(history.state, "", url);
-    } catch {
-        // History API unavailable: the window name still covers refresh.
-    }
+    // Deliberately cosmetic: title and tab icon only. Rewriting the address
+    // here is what turned ordinary workspace tabs into ?waxa=assets.
 }
 
 /** Where the asset manager lives when it is not a dialog inside ComfyUI. */
@@ -2977,12 +2964,20 @@ function installHooks() {
     });
 }
 
+/** True only on the dedicated page, never inside ComfyUI's workspace. */
+function onStandalonePage() {
+    return /\/waxa\/assets\/?$/.test(window.location.pathname);
+}
+
 /** Boot the asset manager as a page of its own (served at /waxa/assets). */
 export async function bootStandalone() {
+    // Belt and braces: whatever loads this module must never turn the workspace
+    // into the manager. Only the page at /waxa/assets may call this.
+    if (!onStandalonePage()) return;
     console.info(`[waxa-assets] v${PLUGIN_VERSION} standalone`);
     const stylesheet = document.createElement("link");
     stylesheet.rel = "stylesheet";
-    stylesheet.href = new URL("./waxa_assets_v025.css", import.meta.url).href;
+    stylesheet.href = new URL("./waxa_assets_v026.css", import.meta.url).href;
     document.head.append(stylesheet);
     applyStandaloneShell();
     const enabled = await checkAssets();
@@ -3007,7 +3002,7 @@ if (app) {
             }
             const stylesheet = document.createElement("link");
             stylesheet.rel = "stylesheet";
-            stylesheet.href = new URL("./waxa_assets_v025.css", import.meta.url).href;
+            stylesheet.href = new URL("./waxa_assets_v026.css", import.meta.url).href;
             document.head.append(stylesheet);
             installHooks();
             const enabled = await checkAssets();

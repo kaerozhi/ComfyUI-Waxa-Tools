@@ -1294,7 +1294,7 @@ STANDALONE_PAGE = """<!doctype html>
 </style>
 </head>
 <body>
-<script type="module" src="/waxa/static/waxa_assets_standalone.js"></script>
+<script type="module" src="/waxa/static/waxa_assets_page_v026.js"></script>
 </body>
 </html>
 """
