@@ -1303,15 +1303,9 @@ async def asset_delete(request: web.Request) -> web.Response:
         return web.json_response(result, status=404)
     if result.get("error") == "forbidden":
         return web.json_response(result, status=403)
-    if result.get("file_removed"):
-        # The library still has the record gone; a rescan is cheap and keeps
-        # the Assets sidebar in sync with what is actually on disk.
-        try:
-            from app.assets.seeder import asset_seeder
-
-            asset_seeder.start(roots=("output", "input", "temp"))
-        except Exception:  # noqa: BLE001 - optional refresh
-            pass
+    # No rescan here: the record is already gone, so a full walk of output /
+    # input / temp would only make every open tab drop and reload its asset
+    # list. ComfyUI's next scan settles any leftover content row.
     return web.json_response(result, headers={"Cache-Control": "no-store"})
 
 

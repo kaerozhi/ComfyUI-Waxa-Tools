@@ -388,6 +388,10 @@ def _organize_file(
         }
     os.makedirs(os.path.dirname(target), exist_ok=True)
     shutil.move(source, target)
+    # Keep the asset row in step with the file. Only when that is impossible does
+    # the (throttled) full rescan run.
+    if not _retarget_content(source, target):
+        _reseed_output()
     return {
         "moved": True,
         "from": os.path.relpath(source, root),
@@ -457,12 +461,58 @@ def _scan_blocking(config: dict[str, Any], limit: int = 200, dry_run: bool = Fal
 # --------------------------------------------------------------------------- reseed
 
 
+def _retarget_content(old_abs: str, new_abs: str) -> bool:
+    """Point the existing asset row at the moved file instead of rescanning output.
+
+    A move keeps the bytes, so the row only needs a new ``path`` (and the display
+    name, which is not a unique token). Rewriting it leaves ratings, tags and
+    user metadata untouched, and avoids the full output walk — that walk makes
+    every open ComfyUI tab drop its asset list and reload, which on a six-figure
+    library is a multi-second gray screen.
+
+    Returns False when the DB cannot be touched (older ComfyUI, no row at the old
+    path, schema change); the caller then falls back to the throttled rescan.
+    """
+    try:
+        from sqlalchemy import false, select
+
+        from app.assets.database.models import AssetContent
+        from app.database.db import create_session
+    except Exception:  # noqa: BLE001 - older ComfyUI without the asset system
+        return False
+    old = os.path.abspath(old_abs)
+    new = os.path.abspath(new_abs)
+    try:
+        with create_session() as session:
+            taken = session.scalars(
+                select(AssetContent.id).where(
+                    AssetContent.path == new, AssetContent.is_missing == false()
+                )
+            ).first()
+            row = session.scalars(
+                select(AssetContent).where(
+                    AssetContent.path == old, AssetContent.is_missing == false()
+                )
+            ).first()
+            # A live row already sitting on the new path means someone else owns
+            # it; a scan is the only thing that can decide which one survives.
+            if row is None or taken is not None:
+                return False
+            row.path = new
+            for record in row.records:
+                record.name = os.path.basename(new)
+            session.commit()
+        return True
+    except Exception as error:  # noqa: BLE001 - never break the organise pass
+        print(f"[waxa-tools] asset path update skipped: {error}")
+        return False
+
+
 def _reseed_output() -> bool:
     """Tell ComfyUI's asset seeder that output paths changed.
 
-    Throttled: a moved file keeps its content hash, so the library only needs a
-    rescan to pick up the new path. A 60k-file library is not something to scan
-    after every batch.
+    Only a fallback now: normally ``_retarget_content`` updates the moved row
+    directly. This walk is throttled because it is expensive on a large library.
     """
     global _LAST_SEED
     now = time.time()
@@ -551,8 +601,6 @@ async def run_now(request: web.Request) -> web.Response:
     except (TypeError, ValueError):
         pass
     result = await asyncio.to_thread(_scan_blocking, _load_config(), limit, dry_run)
-    if not dry_run and result.get("moved"):
-        await asyncio.to_thread(_reseed_output)
     return web.json_response(result)
 
 
@@ -575,8 +623,6 @@ async def organize_one(request: web.Request) -> web.Response:
     if not os.path.isfile(path):
         return web.json_response({"error": "file_not_found"}, status=404)
     result = await asyncio.to_thread(_organize_file, path, config, False)
-    if result.get("moved"):
-        await asyncio.to_thread(_reseed_output)
     return web.json_response(result)
 
 
@@ -592,7 +638,6 @@ async def _auto_loop() -> None:
                     print(
                         f"[waxa-tools] auto-organise moved {result['moved']} file(s)"
                     )
-                    await asyncio.to_thread(_reseed_output)
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001 - a bad file must not kill the loop
