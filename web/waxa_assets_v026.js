@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.5";
+const PLUGIN_VERSION = "0.6.6";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -60,7 +60,7 @@ const STRINGS = {
         apply: "筛选",
         tagPlaceholder: "标签，例如 portrait",
         resultsTitle: "Waxa 资产管理器",
-        resultsTitleHome: "返回 ComfyUI 主界面",
+        resultsTitleHome: "回到默认视图（清空搜索与筛选）",
         moreFilters: "排序和筛选",
         compactFilters: "筛选面板",
         resultsHint: "按评分、标签、元数据与工作流检索全库，可按时间 / 名称 / 评分排序",
@@ -372,7 +372,7 @@ const STRINGS = {
         apply: "Filter",
         tagPlaceholder: "Tag, e.g. portrait",
         resultsTitle: "Waxa Assets Manager",
-        resultsTitleHome: "Back to ComfyUI",
+        resultsTitleHome: "Back to the default view (clears search and filters)",
         moreFilters: "Sort & filter",
         compactFilters: "Filter panel",
         resultsHint:
@@ -3599,14 +3599,6 @@ async function openResults(options = {}) {
     // counts arrive, then becomes the counts. No extra row is spent on numbers.
     const subtitle = element("p", "waxa-assets-subtitle", T.resultsHint);
     const title = element("h2", "", T.resultsTitle);
-    if (standalone) {
-        // On its own page the title is the only way back: it is a full page, so
-        // there is no dialog close button to fall out of.
-        const home = element("a", "waxa-assets-title-home", T.resultsTitle);
-        home.href = "/";
-        home.title = T.resultsTitleHome;
-        title.replaceChildren(home);
-    }
     heading.append(
         element("span", "waxa-assets-kicker", `Waxa · v${PLUGIN_VERSION}`),
         title,
@@ -4277,6 +4269,71 @@ async function openResults(options = {}) {
         popover.hidden = !popover.hidden;
     });
     applyFilters.addEventListener("click", runFilters);
+
+    /*
+     * The title is the way home within the manager itself: clear the search box,
+     * the metadata boxes, the dates, the tags and every pill, drop the folder
+     * filter, page back to one. Nothing on disk is touched — this is the view
+     * the manager opens with, not a reset of the library.
+     */
+    const resetView = () => {
+        search.value = "";
+        tagInput.value = "";
+        afterInput.value = "";
+        beforeInput.value = "";
+        for (const box of [metaBox, workflowBox, promptBox]) {
+            const input = box.querySelector("input");
+            if (input) input.checked = false;
+        }
+        sortSelect.value = "generated:desc";
+        ratingSelect.value = "all";
+        sourceSelect.value = "media";
+        typeSelect.value = "all";
+        folderRootSelect.value = "output";
+        Object.assign(current, {
+            q: "",
+            tag: "",
+            rating: "all",
+            sort: "generated:desc",
+            source: "media",
+            mediaType: "all",
+            meta: false,
+            workflow: false,
+            prompt: false,
+            after: "",
+            before: "",
+            folder: "",
+            folderRecursive: true,
+            page: 1,
+        });
+        fs.root = "output";
+        fs.path = "";
+        fs.expanded.clear();
+        fs.cache.clear();
+        paintFolderPath();
+        if (!folderPanel.hidden) void paintFolders();
+        current.selected.clear();
+        paintSelection(current);
+        popover.hidden = true;
+        compactPanel.hidden = true;
+        compactButton.classList.remove("is-active");
+        compactButton.setAttribute("aria-expanded", "false");
+        scroll.scrollTop = 0;
+        modal.classList.remove("is-head-hidden");
+        updateFilterBadge();
+        persistFilters();
+        void current.fetchPage(1);
+    };
+    title.classList.add("is-home");
+    title.title = T.resultsTitleHome;
+    title.tabIndex = 0;
+    title.setAttribute("role", "button");
+    title.addEventListener("click", resetView);
+    title.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        resetView();
+    });
     clearFilters.addEventListener("click", () => {
         metaBox.querySelector("input").checked = false;
         workflowBox.querySelector("input").checked = false;
