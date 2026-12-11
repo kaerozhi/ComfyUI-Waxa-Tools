@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.4.1";
+const PLUGIN_VERSION = "0.4.2";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -266,6 +266,8 @@ const STRINGS = {
         montageBuild: "生成",
         montageWorking: "正在拼接…",
         montageDone: "拼接完成",
+        montageNeedTwo: "至少要选 2 张图片才能拼接。",
+        montageTooMany: "最多拼 {max} 张，当前选了 {n} 张。",
         batchWorking: "处理中 {done}/{total}",
         batchDone: "已处理 {n} 个资产",
         batchPartly: "完成，{n} 个失败",
@@ -506,6 +508,8 @@ const STRINGS = {
         montageBuild: "Build",
         montageWorking: "Stitching…",
         montageDone: "Sheet built",
+        montageNeedTwo: "Pick at least 2 images to stitch.",
+        montageTooMany: "Up to {max} images; {n} selected.",
         batchWorking: "Working {done}/{total}",
         batchDone: "Handled {n} assets",
         batchPartly: "Done, {n} failed",
@@ -2024,9 +2028,9 @@ function paintSelection(current) {
             String(current.selected.size),
         );
     }
-    // Quick edit only makes sense for a handful of images.
+    // Quick edit only makes sense for a still selection.
     if (current.quickWrap) {
-        const usable = canMontage(current);
+        const usable = hasMontageEntry(current);
         current.quickWrap.hidden = !usable;
         if (!usable && current.closeQuickMenu) current.closeQuickMenu();
     }
@@ -3327,7 +3331,6 @@ async function openResults(options = {}) {
     });
     const batchMontage = element("button", "waxa-assets-chip", T.quickEdit);
     batchMontage.type = "button";
-    batchMontage.hidden = true;
     batchMontage.setAttribute("aria-haspopup", "menu");
     batchMontage.setAttribute("aria-expanded", "false");
     const quickMenu = element("div", "waxa-assets-menu");
@@ -3351,6 +3354,7 @@ async function openResults(options = {}) {
     );
     quickMenu.append(quickMontage, quickStitch);
     const quickWrap = element("div", "waxa-assets-dropdown");
+    quickWrap.hidden = true;
     quickWrap.append(batchMontage, quickMenu);
     const closeQuickMenu = () => {
         quickMenu.hidden = true;
@@ -3981,12 +3985,24 @@ function montageChoices() {
     ];
 }
 
-function canMontage(current) {
+function selectedAssets(current) {
+    if (!current) return [];
+    return current.items.filter((asset) => current.selected.has(asset.id));
+}
+
+/** Stills only: a video in the selection cannot go into a sheet. */
+function montageTargets(current) {
+    return selectedAssets(current).filter((asset) => asset.kind !== "video" && asset.kind !== "audio");
+}
+
+/**
+ * The entry stays visible as soon as anything is selected. Hiding it when the
+ * count is off (one image, or eleven) just makes the feature look missing; the
+ * dialog says why instead.
+ */
+function hasMontageEntry(current) {
     if (!current || !current.selected.size) return false;
-    if (current.selected.size < 2 || current.selected.size > MONTAGE_MAX) return false;
-    return current.items
-        .filter((asset) => current.selected.has(asset.id))
-        .every((asset) => asset.kind === "image");
+    return montageTargets(current).length > 0;
 }
 
 function closeMontageDialog() {
@@ -3996,8 +4012,22 @@ function closeMontageDialog() {
 }
 
 async function openMontageDialog(current) {
-    const picked = current.items.filter((asset) => current.selected.has(asset.id));
-    if (picked.length < 2) return;
+    const picked = montageTargets(current);
+    if (picked.length < 2) {
+        toast("info", T.montageNeedTwo, "");
+        return;
+    }
+    if (picked.length > MONTAGE_MAX) {
+        toast(
+            "info",
+            T.montageTooMany.replace("{max}", String(MONTAGE_MAX)).replace(
+                "{n}",
+                String(picked.length),
+            ),
+            "",
+        );
+        return;
+    }
     closeMontageDialog();
     closeTagDialog();
 
