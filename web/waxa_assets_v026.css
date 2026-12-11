@@ -1707,23 +1707,33 @@
 }
 
 .waxa-assets-detail-keys {
-    margin-top: 6px;
     color: rgb(255 255 255 / 0.32);
     font-size: 10px;
     line-height: 1.5;
 }
 
 /* Publish / archive / delete sit outside the scroll area: the generation data
-   can be long, and these three should never be something you scroll for. */
+   can be long, and these three should never be something you scroll for.
+   The key hints belong to the buttons, so they follow underneath. */
 .waxa-assets-detail-foot {
     flex: none;
     display: flex;
-    align-items: center;
-    justify-content: flex-end;
+    flex-direction: column;
     gap: 6px;
     padding: 10px 14px;
     border-top: 1px solid rgb(255 255 255 / 0.1);
     background: rgb(0 0 0 / 0.18);
+}
+
+.waxa-assets-detail-footrow {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.waxa-assets-detail-short {
+    display: none;
 }
 
 .waxa-assets-detail-action.is-primary {
@@ -2413,6 +2423,19 @@
 /* A phone gets the dialog full screen: no 16px gutter, no rounded corner, no
    capped height. Everything that was "shrink until it fits" becomes "stack". */
 @media (max-width: 560px) {
+    /* A third of a phone's panel foot cannot hold "快速发布到 CivitAI". */
+    .waxa-assets-detail-long {
+        display: none;
+    }
+
+    .waxa-assets-detail-short {
+        display: inline;
+    }
+
+    .waxa-assets-detail-keys {
+        display: none;
+    }
+
     .waxa-assets-backdrop {
         align-items: stretch;
         padding: 0;

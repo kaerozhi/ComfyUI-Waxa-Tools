@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.5.5";
+const PLUGIN_VERSION = "0.5.6";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -47,6 +47,8 @@ const UUID_RE =
 // A big workflow graph can take a while to leave the machine; 20s is generous
 // for the LAN case and still short enough to fail visibly instead of hanging.
 const API_TIMEOUT_MS = 20000;
+// One wheel notch per page: trackpads fire dozens of events per flick.
+const WHEEL_STEP_MS = 220;
 
 const STRINGS = {
     zh: {
@@ -253,6 +255,7 @@ const STRINGS = {
         organizeOff: "自动整理未启用",
         menuPublish: "发布到 CivitAI…",
         menuQuickPublish: "快速发布到 CivitAI",
+        quickPublishShort: "快速发布",
         quickPublishHint: "用已保存的标题、描述和标签直接发布，不打开编辑窗口",
         audioLabel: "音频",
         selectTile: "选择（Shift 连选）",
@@ -312,7 +315,7 @@ const STRINGS = {
         editorTitle: "编辑资产",
         editorHint:
             "标题与描述存在资产的自定义元数据里，标签会同步到 ComfyUI 的标签系统；发布到 CivitAI 时会自动读这三项。",
-        lightboxKeys: "0-5 评分 · D 删除文件 · A 归档 · E 编辑",
+        lightboxKeys: "←→ / 滚轮 翻页 · 0-5 评分 · D 删除文件 · A 归档 · E 编辑",
         lbArchive: "归档",
         lbDelete: "删除",
         publishMissing: "发布入口没加载（Civitai 模块未就绪）",
@@ -524,6 +527,7 @@ const STRINGS = {
         organizeOff: "Auto-organise is off",
         menuPublish: "Publish to CivitAI…",
         menuQuickPublish: "Quick publish to CivitAI",
+        quickPublishShort: "Quick publish",
         quickPublishHint: "Publish with the saved title, description and tags, without opening the editor",
         audioLabel: "Audio",
         selectTile: "Select (Shift for a range)",
@@ -583,7 +587,7 @@ const STRINGS = {
         editorTitle: "Edit asset",
         editorHint:
             "Title and description live in the asset's user metadata, tags sync to ComfyUI's tag system, and publishing to CivitAI reads all three back.",
-        lightboxKeys: "0-5 rate · D delete file · A archive · E edit",
+        lightboxKeys: "←→ / wheel page · 0-5 rate · D delete file · A archive · E edit",
         lbArchive: "Archive",
         lbDelete: "Delete",
         publishMissing: "Publishing is not loaded (the Civitai module is missing)",
@@ -2540,6 +2544,7 @@ function closeLightbox() {
     state.lightboxRefresh = null;
     if (!state.lightbox) return;
     document.removeEventListener("keydown", state.lightbox.onKey, true);
+    state.lightbox.overlay.removeEventListener("wheel", state.lightbox.onWheel);
     state.lightbox.overlay.remove();
     state.lightbox = null;
 }
@@ -2775,17 +2780,24 @@ function openLightbox(current, index) {
         keys.join(" · "),
     );
 
-    detailHead.append(nameRow, actionRow, keysLine);
+    detailHead.append(nameRow, actionRow);
 
     const panel = element("div", "waxa-assets-detail-scroll");
 
     const detailFoot = element("div", "waxa-assets-detail-foot");
+    const footRow = element("div", "waxa-assets-detail-footrow");
     const civitai = window.waxaCivitai;
     let publish = null;
     if (civitai && civitaiEnabled()) {
-        publish = element("button", "waxa-assets-detail-action is-primary", T.menuQuickPublish);
+        publish = element("button", "waxa-assets-detail-action is-primary");
         publish.type = "button";
         publish.title = T.quickPublishHint;
+        // "快速发布到 CivitAI" does not fit a third of a phone's panel foot;
+        // the target is already obvious there, so the label drops the name.
+        publish.append(
+            element("span", "waxa-assets-detail-long", T.menuQuickPublish),
+            element("span", "waxa-assets-detail-short", T.quickPublishShort),
+        );
         publish.addEventListener("click", async () => {
             const active = current.items[position];
             if (!active) return;
@@ -2797,7 +2809,7 @@ function openLightbox(current, index) {
             closeLightbox();
             civitai.quick(descriptor);
         });
-        detailFoot.append(publish);
+        footRow.append(publish);
     }
     const archive = element("button", "waxa-assets-detail-action", T.lbArchive);
     archive.type = "button";
@@ -2825,7 +2837,10 @@ function openLightbox(current, index) {
             });
         }
     });
-    detailFoot.append(archive, wipe);
+    footRow.append(archive, wipe);
+    // The key hints sit under the buttons: they describe what the buttons and
+    // the arrow keys do, in the same place the pointer already is.
+    detailFoot.append(footRow, keysLine);
 
     info.append(detailHead, panel, detailFoot);
 
@@ -3028,10 +3043,35 @@ function openLightbox(current, index) {
     };
     document.addEventListener("keydown", onKey, true);
 
+    /*
+     * Wheel = previous / next, so one hand can browse with the mouse while the
+     * other rates with the number row. The panel keeps its own scrolling: a
+     * wheel inside it only turns the page once the text has hit its end.
+     */
+    let wheelAt = 0;
+    const onWheel = (event) => {
+        if (event.ctrlKey || event.deltaY === 0) return;
+        if (Math.abs(event.deltaY) < Math.abs(event.deltaX)) return;
+        const scroller = event.target.closest?.(".waxa-assets-detail-scroll");
+        if (scroller) {
+            const down = event.deltaY > 0;
+            const atEnd = down
+                ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+                : scroller.scrollTop <= 0;
+            if (!atEnd) return;
+        }
+        event.preventDefault();
+        const now = Date.now();
+        if (now - wheelAt < WHEEL_STEP_MS) return;
+        wheelAt = now;
+        step(event.deltaY > 0 ? 1 : -1);
+    };
+    overlay.addEventListener("wheel", onWheel, { passive: false });
+
     body.append(stage, info);
     overlay.append(prev, body, next, close);
     document.body.append(overlay);
-    state.lightbox = { overlay, onKey };
+    state.lightbox = { overlay, onKey, onWheel };
     paint();
 }
 
