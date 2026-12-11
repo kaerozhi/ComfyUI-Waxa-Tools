@@ -13,7 +13,7 @@ NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS = collect()
 WEB_DIRECTORY = "./web"
 
 #: Read by ComfyUI Manager and the node list header.
-__version__ = "0.5.7"
+__version__ = "0.6.0"
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
 
@@ -58,3 +58,10 @@ try:
     from . import montage  # noqa: F401  (import registers the HTTP routes)
 except Exception as error:  # noqa: BLE001 - pack-level guard
     print(f"[waxa-tools] Montage routes unavailable: {error}")
+
+# Cutting and joining selected clips. Needs ffmpeg on PATH or imageio-ffmpeg,
+# which ComfyUI installs for its own video nodes.
+try:
+    from . import stitch  # noqa: F401  (import registers the HTTP routes)
+except Exception as error:  # noqa: BLE001 - pack-level guard
+    print(f"[waxa-tools] Video stitch routes unavailable: {error}")

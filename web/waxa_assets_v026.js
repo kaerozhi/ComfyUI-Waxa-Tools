@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.5.7";
+const PLUGIN_VERSION = "0.6.0";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -273,7 +273,35 @@ const STRINGS = {
         batchClear: "取消选择",
         quickEdit: "编辑…",
         stitchVideo: "拼接成片",
-        comingSoon: "即将上线",
+        stitchTitle: "拼接成片",
+        stitchSubtitle: "{n} 段 · 成片 {time}",
+        stitchNeedTwo: "至少要选 2 段视频才能拼接。",
+        stitchTooMany: "最多拼 {max} 段，当前选了 {n} 段。",
+        stitchReorder: "拖动调整顺序",
+        stitchTrimHint: "拖动两端修剪入点 / 出点，拖动左侧手柄调整顺序",
+        stitchPreviewOf: "预览 {i} / {n}",
+        stitchSettings: "输出设置",
+        stitchSettingsDone: "完成",
+        stitchSize: "输出尺寸",
+        stitchSizeAuto: "自动（跟随第一段）",
+        stitchFit: "画面不一致时",
+        stitchFitContain: "补黑边，保留全画面",
+        stitchFitCover: "裁切填满",
+        stitchFitStretch: "拉伸填满",
+        stitchFps: "帧率",
+        stitchFpsAuto: "自动（最高 {fps}）",
+        stitchFpsHint: "素材帧率一致时建议用自动，24 帧最省时间。",
+        stitchAudio: "保留声音",
+        stitchCanvas: "画布 {w} × {h} · {fps} fps",
+        stitchWorking: "拼接中",
+        stitchDone: "拼接完成",
+        stitchFailed: "拼接失败",
+        stitchBuild: "拼接并保存",
+        stitchExport: "导出工程",
+        stitchExported: "工程文件已导出",
+        stitchExportHint: "可导入 DaVinci Resolve、Premiere Pro、Final Cut",
+        stitchPreview: "预览成片",
+        stitchComingSoon: "即将上线",
         montage: "拼接成一张图",
         montageTitle: "拼接成一张图",
         montageSubtitle: "已选 {n} 张，按列表顺序排列。",
@@ -545,7 +573,35 @@ const STRINGS = {
         batchClear: "Clear selection",
         quickEdit: "Edit…",
         stitchVideo: "Join videos",
-        comingSoon: "coming soon",
+        stitchTitle: "Join videos",
+        stitchSubtitle: "{n} clips · {time} out",
+        stitchNeedTwo: "Pick at least two clips to join.",
+        stitchTooMany: "At most {max} clips; {n} are selected.",
+        stitchReorder: "Drag to reorder",
+        stitchTrimHint: "Drag the two ends to trim in / out, drag the handle to reorder",
+        stitchPreviewOf: "Preview {i} / {n}",
+        stitchSettings: "Output settings",
+        stitchSettingsDone: "Done",
+        stitchSize: "Output size",
+        stitchSizeAuto: "Auto (follow the first clip)",
+        stitchFit: "When sizes differ",
+        stitchFitContain: "Letterbox, keep the whole frame",
+        stitchFitCover: "Crop to fill",
+        stitchFitStretch: "Stretch to fill",
+        stitchFps: "Frame rate",
+        stitchFpsAuto: "Auto (max {fps})",
+        stitchFpsHint: "Auto keeps a matching set untouched; 24 is the cheapest.",
+        stitchAudio: "Keep the audio",
+        stitchCanvas: "Canvas {w} × {h} · {fps} fps",
+        stitchWorking: "Joining",
+        stitchDone: "Joined",
+        stitchFailed: "Join failed",
+        stitchBuild: "Join and save",
+        stitchExport: "Export project",
+        stitchExported: "Project file exported",
+        stitchExportHint: "Imports into DaVinci Resolve, Premiere Pro, Final Cut",
+        stitchPreview: "Preview",
+        stitchComingSoon: "coming soon",
         montage: "Stitch into one image",
         montageTitle: "Stitch into one image",
         montageSubtitle: "{n} selected, laid out in list order.",
@@ -2368,9 +2424,9 @@ function paintSelection(current) {
             String(current.selected.size),
         );
     }
-    // Quick edit only makes sense for a still selection.
+    // Quick edit holds both stitches: images and clips qualify.
     if (current.quickWrap) {
-        const usable = hasMontageEntry(current);
+        const usable = hasEditEntry(current);
         current.quickWrap.hidden = !usable;
         if (!usable) current.closeMenus?.();
     }
@@ -3920,9 +3976,20 @@ async function openResults(options = {}) {
             if (menu.hidden) return;
             menu.hidden = true;
             button.setAttribute("aria-expanded", "false");
-            window.removeEventListener("scroll", close, true);
-            window.removeEventListener("resize", close);
+            window.removeEventListener("scroll", onScroll, true);
+            window.removeEventListener("resize", onScroll);
         };
+        // The menu is fixed, so it has to be re-placed whenever anything scrolls
+        // — including the batch bar panning itself under a thumb. Closing on any
+        // scroll made the menu vanish the moment a phone tapped the chip.
+        let placeFrame = 0;
+        function onScroll() {
+            if (menu.hidden || placeFrame) return;
+            placeFrame = requestAnimationFrame(() => {
+                placeFrame = 0;
+                place();
+            });
+        }
         const place = () => {
             const rect = button.getBoundingClientRect();
             const width = menu.offsetWidth || 200;
@@ -3943,9 +4010,8 @@ async function openResults(options = {}) {
             menu.hidden = false;
             button.setAttribute("aria-expanded", "true");
             place();
-            // The menu is fixed, so it would hang in mid-air over a scrolling grid.
-            window.addEventListener("scroll", close, true);
-            window.addEventListener("resize", close);
+            window.addEventListener("scroll", onScroll, true);
+            window.addEventListener("resize", onScroll);
         };
         button.addEventListener("click", (event) => {
             event.stopPropagation();
@@ -3963,9 +4029,10 @@ async function openResults(options = {}) {
             quick.close();
             void openMontageDialog(current);
         }),
-        // The video cut lands later; the slot stays visible so the menu reads as
-        // a place for more editing actions rather than a single hidden button.
-        menuItem(T.stitchVideo, null, T.comingSoon),
+        menuItem(T.stitchVideo, () => {
+            quick.close();
+            void openStitchDialog(current);
+        }),
     );
 
     const publish = makeDropdown(T.publish);
@@ -4630,11 +4697,14 @@ function montageTargets(current) {
 /**
  * The entry stays visible as soon as anything is selected. Hiding it when the
  * count is off (one image, or eleven) just makes the feature look missing; the
- * dialog says why instead.
+ * dialog says why instead. Videos count too — the menu holds both stitches, and
+ * a menu that vanishes on a video-only selection reads as a broken button.
  */
-function hasMontageEntry(current) {
+function hasEditEntry(current) {
     if (!current || !current.selected.size) return false;
-    return montageTargets(current).length > 0;
+    return (
+        montageTargets(current).length > 0 || stitchTargets(current).length > 0
+    );
 }
 
 function closeMontageDialog() {
@@ -4832,6 +4902,650 @@ async function openMontageDialog(current) {
             build.textContent = T.montageBuild;
         }
     });
+}
+
+// ------------------------------------------------------------------ video stitch
+
+/*
+ * The editor plays the trimmed sequence straight from the original files; the
+ * server only learns about the cuts when a file is asked for. Trimming therefore
+ * costs no round trip, and the preview stays as fast as the local disk.
+ */
+const STITCH_MAX = 20;
+const STITCH_MIN_CLIP = 0.2;
+const STITCH_MAX_EDGE = 3840;
+
+function stitchTargets(current) {
+    return selectedAssets(current).filter((asset) => asset.kind === "video");
+}
+
+/** 0:03.2 — the timeline only needs seconds at a glance. */
+function clockText(seconds) {
+    const value = Math.max(0, Number(seconds) || 0);
+    const minutes = Math.floor(value / 60);
+    const rest = value - minutes * 60;
+    return `${minutes}:${rest.toFixed(1).padStart(4, "0")}`;
+}
+
+function closeStitchDialog() {
+    const open = state.stitchDialog;
+    if (!open) return;
+    state.stitchDialog = null;
+    open.destroy();
+}
+
+async function openStitchDialog(current) {
+    const picked = stitchTargets(current);
+    if (picked.length < 2) {
+        toast("info", T.stitchNeedTwo, "");
+        return;
+    }
+    if (picked.length > STITCH_MAX) {
+        toast(
+            "info",
+            T.stitchTooMany
+                .replace("{max}", String(STITCH_MAX))
+                .replace("{n}", String(picked.length)),
+            "",
+        );
+        return;
+    }
+    closeStitchDialog();
+    closeMontageDialog();
+    closeTagDialog();
+
+    let probed = null;
+    try {
+        probed = await apiJson("/waxa/video/probe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: picked.map((asset) => asset.id) }),
+        });
+    } catch (error) {
+        toast("error", T.stitchTitle, error.message || String(error));
+        return;
+    }
+
+    const facts = new Map((probed?.clips || []).map((clip) => [clip.id, clip]));
+    const clips = [];
+    for (const asset of picked) {
+        const info = facts.get(asset.id);
+        if (!info || !(info.duration > 0)) continue;
+        clips.push({
+            asset,
+            id: asset.id,
+            name: info.name || asset.name || "",
+            duration: info.duration,
+            width: info.width || 0,
+            height: info.height || 0,
+            fps: info.fps || 24,
+            hasAudio: Boolean(info.has_audio),
+            in: 0,
+            out: info.duration,
+        });
+    }
+    if (clips.length < 2) {
+        toast("info", T.stitchNeedTwo, "");
+        return;
+    }
+
+    const backdrop = element("div", "waxa-assets-backdrop");
+    const modal = element("div", "waxa-assets-modal waxa-assets-stitch");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+
+    const header = element("header", "waxa-assets-header");
+    const heading = element("div", "waxa-assets-heading");
+    const subtitle = element("p", "waxa-assets-subtitle");
+    heading.append(
+        element("span", "waxa-assets-kicker", `Waxa · v${PLUGIN_VERSION}`),
+        element("h2", "", T.stitchTitle),
+        subtitle,
+    );
+    const closeButton = element("button", "waxa-assets-close", "×");
+    closeButton.type = "button";
+    closeButton.setAttribute("aria-label", T.close);
+    closeButton.addEventListener("click", closeStitchDialog);
+    header.append(heading, closeButton);
+
+    const stage = element("div", "waxa-stitch-stage");
+    const video = element("video", "waxa-stitch-video");
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    const badge = element("div", "waxa-stitch-badge");
+    stage.append(video, badge);
+
+    const edit = element("div", "waxa-stitch-edit");
+    const list = element("div", "waxa-stitch-list");
+    const settings = element("div", "waxa-stitch-settings");
+    settings.hidden = true;
+    edit.append(list, settings);
+
+    const status = element("div", "waxa-stitch-status");
+    status.hidden = true;
+    const footer = element("footer", "waxa-assets-footer");
+
+    const view = { clips, index: 0 };
+    const rows = [];
+    let sizeChoice = 0;
+    let fitChoice = "contain";
+    let fpsChoice = 0;
+    let keepAudio = clips.some((clip) => clip.hasAudio);
+
+    const say = (kind, text) => {
+        status.hidden = !text;
+        status.dataset.kind = kind;
+        status.textContent = text;
+    };
+
+    // ---------------------------------------------------------------- preview
+
+    let loadedIndex = -1;
+    let switching = false;
+    let chaining = false;
+    let sequenceOn = false;
+    let seekTimer = 0;
+    let seekToken = 0;
+
+    /*
+     * Seeking is the whole point of this preview and it is easy to get wrong:
+     * assigning currentTime to a element that has no frames yet is silently
+     * dropped (or accepted then thrown away when the new media finishes
+     * loading), and waiting for "loadedmetadata" that already fired waits
+     * forever. So: retry until the playhead really stays where we put it, and
+     * let a newer seek cancel the older one.
+     */
+    const seekVideo = (time, done) => {
+        const token = (seekToken += 1);
+        const startedAt = performance.now();
+        const attempt = () => {
+            if (token !== seekToken || !video.isConnected) return;
+            const duration = Number.isFinite(video.duration) ? video.duration : time + 1;
+            const target = Math.max(0, Math.min(time, duration - 0.02));
+            if (video.readyState >= 2 && video.seekable.length) {
+                try {
+                    video.currentTime = target;
+                } catch {
+                    /* not seekable after all; the retry below covers it */
+                }
+                // Read it back a beat later: right after the assignment the
+                // element can still report the old position.
+                window.setTimeout(() => {
+                    if (token !== seekToken || !video.isConnected) return;
+                    if (Math.abs(video.currentTime - target) < 0.35) {
+                        done?.();
+                        return;
+                    }
+                    retry();
+                }, 80);
+                return;
+            }
+            retry();
+        };
+        const retry = () => {
+            if (token !== seekToken) return;
+            if (performance.now() - startedAt > 8000) {
+                done?.();
+                return;
+            }
+            window.setTimeout(attempt, 100);
+        };
+        attempt();
+    };
+
+    const loadClip = (index) => {
+        const clip = view.clips[index];
+        if (!clip) return;
+        if (loadedIndex === index) return;
+        loadedIndex = index;
+        video.src = previewUrl(clip.asset);
+    };
+
+    // A file that will not decode must not poison the row: forget it so the
+    // next interaction loads it again.
+    video.addEventListener("error", () => {
+        loadedIndex = -1;
+    });
+
+    const paintBadge = () => {
+        badge.textContent = T.stitchPreviewOf
+            .replace("{i}", String(view.index + 1))
+            .replace("{n}", String(view.clips.length));
+    };
+
+    const seekPreview = (index, time) => {
+        window.clearTimeout(seekTimer);
+        seekTimer = window.setTimeout(() => {
+            loadClip(index);
+            seekVideo(time);
+            view.index = index;
+            paintBadge();
+        }, 60);
+    };
+
+    const playFrom = (index) => {
+        if (index >= view.clips.length) {
+            sequenceOn = false;
+            video.pause();
+            return;
+        }
+        const clip = view.clips[index];
+        const changed = loadedIndex !== index;
+        view.index = index;
+        paintBadge();
+        switching = true;
+        chaining = true;
+        if (changed) {
+            // Pausing here would otherwise read as "the user stopped the preview".
+            video.pause();
+            loadClip(index);
+        }
+        seekVideo(clip.in + 0.001, () => {
+            chaining = false;
+            const started = video.play();
+            if (started?.catch) started.catch(() => {});
+            window.setTimeout(() => {
+                switching = false;
+            }, 150);
+        });
+    };
+
+    video.addEventListener("play", () => {
+        // playFrom already put the playhead exactly at the in point.
+        sequenceOn = true;
+        if (switching) return;
+        const clip = view.clips[view.index];
+        if (!clip) return;
+        if (video.currentTime < clip.in - 0.05 || video.currentTime >= clip.out - 0.05) {
+            switching = true;
+            seekVideo(clip.in + 0.001);
+            window.setTimeout(() => {
+                switching = false;
+            }, 150);
+        }
+    });
+
+    video.addEventListener("pause", () => {
+        // Pausing on purpose ends the sequence; a pause we issued while hopping
+        // to the next clip does not, and neither does one already undone by a
+        // restart in the same tick.
+        if (video.paused === false) return;
+        if (!switching && !chaining) sequenceOn = false;
+    });
+
+    video.addEventListener("timeupdate", () => {
+        if (!sequenceOn) return;
+        const clip = view.clips[view.index];
+        if (!clip) return;
+        if (video.currentTime >= clip.out - 0.04) playFrom(view.index + 1);
+    });
+
+    // --------------------------------------------------------------- timeline
+
+    const paintRow = (index) => {
+        const entry = rows[index];
+        const clip = view.clips[index];
+        if (!entry || !clip) return;
+        const scale = 100 / Math.max(0.001, clip.duration);
+        entry.range.style.left = `${(clip.in * scale).toFixed(3)}%`;
+        entry.range.style.width = `${((clip.out - clip.in) * scale).toFixed(3)}%`;
+        entry.timing.textContent = `${clockText(clip.out - clip.in)} / ${clockText(
+            clip.duration,
+        )}`;
+    };
+
+    const paintAll = () => {
+        view.clips.forEach((_, index) => paintRow(index));
+    };
+
+    const paintSubtitle = () => {
+        const total = view.clips.reduce((sum, clip) => sum + (clip.out - clip.in), 0);
+        subtitle.textContent = T.stitchSubtitle
+            .replace("{n}", String(view.clips.length))
+            .replace("{time}", clockText(total));
+    };
+
+    const beginTrim = (event, index, side) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const entry = rows[index];
+        const clip = view.clips[index];
+        if (!entry || !clip) return;
+        video.pause();
+        sequenceOn = false;
+        const rect = entry.bar.getBoundingClientRect();
+        if (!rect.width) return;
+        entry.row.classList.add("is-trimming");
+
+        const move = (moveEvent) => {
+            const ratio = Math.min(
+                1,
+                Math.max(0, (moveEvent.clientX - rect.left) / rect.width),
+            );
+            const time = ratio * clip.duration;
+            if (side === "in") {
+                clip.in = Math.max(0, Math.min(clip.out - STITCH_MIN_CLIP, time));
+            } else {
+                clip.out = Math.min(
+                    clip.duration,
+                    Math.max(clip.in + STITCH_MIN_CLIP, time),
+                );
+            }
+            paintRow(index);
+            paintSubtitle();
+            seekPreview(
+                index,
+                side === "in" ? clip.in : Math.max(clip.in, clip.out - 0.05),
+            );
+        };
+        const finish = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", finish);
+            window.removeEventListener("pointercancel", finish);
+            entry.row.classList.remove("is-trimming");
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", finish);
+        window.addEventListener("pointercancel", finish);
+    };
+
+    const beginReorder = (event, index) => {
+        event.preventDefault();
+        let drop = index;
+        rows.forEach((entry) => entry.row.classList.remove("is-drop"));
+        rows[index]?.row.classList.add("is-lifted");
+
+        const move = (moveEvent) => {
+            drop = rows.length;
+            for (let i = 0; i < rows.length; i += 1) {
+                const rect = rows[i].row.getBoundingClientRect();
+                if (moveEvent.clientY < rect.top + rect.height / 2) {
+                    drop = i;
+                    break;
+                }
+            }
+            rows.forEach((entry, i) =>
+                entry.row.classList.toggle("is-drop", i === drop),
+            );
+        };
+        const finish = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", finish);
+            window.removeEventListener("pointercancel", finish);
+            rows.forEach((entry) => entry.row.classList.remove("is-drop", "is-lifted"));
+            if (drop === index || drop === index + 1) return;
+            const activeId = view.clips[view.index]?.id;
+            const [moved] = view.clips.splice(index, 1);
+            view.clips.splice(drop > index ? drop - 1 : drop, 0, moved);
+            renderList();
+            const next = view.clips.findIndex((clip) => clip.id === activeId);
+            view.index = next >= 0 ? next : 0;
+            paintBadge();
+            paintSubtitle();
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", finish);
+        window.addEventListener("pointercancel", finish);
+    };
+
+    function renderList() {
+        rows.length = 0;
+        list.replaceChildren();
+        view.clips.forEach((clip, index) => {
+            const row = element("div", "waxa-stitch-row");
+            row.dataset.index = String(index);
+
+            const grip = element("button", "waxa-stitch-grip", "⠿");
+            grip.type = "button";
+            grip.title = T.stitchReorder;
+            grip.setAttribute("aria-label", T.stitchReorder);
+            grip.addEventListener("pointerdown", (event) =>
+                beginReorder(event, index),
+            );
+
+            const order = element("span", "waxa-stitch-order", String(index + 1));
+
+            const bar = element("div", "waxa-stitch-bar");
+            const range = element("div", "waxa-stitch-range");
+            const inHandle = element("button", "waxa-stitch-handle is-in");
+            inHandle.type = "button";
+            inHandle.setAttribute("aria-label", T.stitchTrimHint);
+            const outHandle = element("button", "waxa-stitch-handle is-out");
+            outHandle.type = "button";
+            outHandle.setAttribute("aria-label", T.stitchTrimHint);
+            inHandle.addEventListener("pointerdown", (event) =>
+                beginTrim(event, index, "in"),
+            );
+            outHandle.addEventListener("pointerdown", (event) =>
+                beginTrim(event, index, "out"),
+            );
+            range.append(inHandle, outHandle);
+            bar.append(range);
+
+            const meta = element("div", "waxa-stitch-meta");
+            const name = element("div", "waxa-stitch-name", clip.name || "");
+            name.title = clip.name || "";
+            const timing = element("div", "waxa-stitch-timing");
+            meta.append(name, timing);
+
+            row.append(grip, order, bar, meta);
+            list.append(row);
+            rows.push({ row, bar, range, timing });
+        });
+        paintAll();
+        paintSubtitle();
+    }
+
+    // --------------------------------------------------------------- settings
+
+    const canvasLine = element("div", "waxa-stitch-canvas");
+    const paintCanvas = () => {
+        const first = view.clips[0];
+        let width = first.width || 1280;
+        let height = first.height || 720;
+        if (sizeChoice) {
+            const scale = sizeChoice / height;
+            width *= scale;
+            height = sizeChoice;
+        }
+        const longest = Math.max(width, height);
+        if (longest > STITCH_MAX_EDGE) {
+            const scale = STITCH_MAX_EDGE / longest;
+            width *= scale;
+            height *= scale;
+        }
+        const fps = Math.min(
+            60,
+            fpsChoice || Math.max(...view.clips.map((clip) => clip.fps || 24)),
+        );
+        const even = (value) => Math.max(2, Math.round(value / 2) * 2);
+        canvasLine.textContent = T.stitchCanvas
+            .replace("{w}", String(even(width)))
+            .replace("{h}", String(even(height)))
+            .replace("{fps}", String(Math.round(fps * 100) / 100));
+    };
+
+    const maxFps = Math.max(...clips.map((clip) => clip.fps || 24));
+    const sizeSelect = buildSelect(
+        [
+            ["0", T.stitchSizeAuto],
+            ["480", "480p"],
+            ["720", "720p"],
+            ["1080", "1080p"],
+        ],
+        "0",
+        (value) => {
+            sizeChoice = Number(value) || 0;
+            paintCanvas();
+        },
+    );
+    const fitSelect = buildSelect(
+        [
+            ["contain", T.stitchFitContain],
+            ["cover", T.stitchFitCover],
+            ["stretch", T.stitchFitStretch],
+        ],
+        "contain",
+        (value) => {
+            fitChoice = value;
+        },
+    );
+    const fpsSelect = buildSelect(
+        [
+            ["0", T.stitchFpsAuto.replace("{fps}", String(maxFps))],
+            ["24", "24 fps"],
+            ["30", "30 fps"],
+        ],
+        "0",
+        (value) => {
+            fpsChoice = Number(value) || 0;
+            paintCanvas();
+        },
+    );
+    const audioBox = checkboxRow(T.stitchAudio, keepAudio, (value) => {
+        keepAudio = value;
+    });
+    const settingsDone = element("button", "waxa-assets-button", T.stitchSettingsDone);
+    settingsDone.type = "button";
+    settingsDone.addEventListener("click", () => {
+        settings.hidden = true;
+    });
+
+    settings.append(
+        editorField(T.stitchSize, sizeSelect),
+        editorField(T.stitchFit, fitSelect),
+        editorField(T.stitchFps, fpsSelect, T.stitchFpsHint),
+        audioBox,
+        canvasLine,
+        actionsRow(settingsDone),
+    );
+
+    const settingsButton = element("button", "waxa-assets-button", T.stitchSettings);
+    settingsButton.type = "button";
+    settingsButton.addEventListener("click", () => {
+        settings.hidden = false;
+    });
+
+    const exportButton = element("button", "waxa-assets-button", T.stitchExport);
+    exportButton.type = "button";
+    exportButton.title = T.stitchExportHint;
+
+    const buildButton = element("button", "waxa-assets-button primary", T.stitchBuild);
+    buildButton.type = "button";
+
+    footer.append(settingsButton, exportButton, buildButton);
+    modal.append(header, stage, edit, status, footer);
+    backdrop.append(modal);
+    document.body.append(backdrop);
+
+    const plan = () => ({
+        clips: view.clips.map((clip) => ({
+            id: clip.id,
+            in: Math.round(clip.in * 1000) / 1000,
+            out: Math.round(clip.out * 1000) / 1000,
+        })),
+        height: sizeChoice,
+        fit: fitChoice,
+        fps: fpsChoice,
+        audio: keepAudio,
+    });
+
+    let pollTimer = 0;
+    const destroy = () => {
+        window.clearTimeout(pollTimer);
+        window.clearTimeout(seekTimer);
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+        backdrop.remove();
+    };
+
+    state.stitchDialog = { backdrop, destroy };
+
+    backdrop.addEventListener("click", (event) => {
+        if (event.target === backdrop) closeStitchDialog();
+    });
+
+    exportButton.addEventListener("click", async () => {
+        if (exportButton.disabled) return;
+        exportButton.disabled = true;
+        say("info", T.stitchWorking);
+        try {
+            const result = await apiJson("/waxa/video/project", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(plan()),
+            });
+            const link = document.createElement("a");
+            link.href = api.apiURL(result.url);
+            link.download = result.filename;
+            document.body.append(link);
+            link.click();
+            link.remove();
+            say("info", `${T.stitchExported} · ${result.filename}`);
+            toast("success", T.stitchExported, result.filename);
+        } catch (error) {
+            say("error", error.message || String(error));
+        } finally {
+            exportButton.disabled = false;
+        }
+    });
+
+    buildButton.addEventListener("click", async () => {
+        if (buildButton.disabled) return;
+        buildButton.disabled = true;
+        const original = buildButton.textContent;
+        say("info", T.stitchWorking);
+        try {
+            const started = await apiJson("/waxa/video/stitch", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(plan()),
+            });
+            const poll = async () => {
+                let data = null;
+                try {
+                    data = await apiJson(
+                        `/waxa/video/progress?job=${encodeURIComponent(started.job)}`,
+                    );
+                } catch (error) {
+                    buildButton.disabled = false;
+                    buildButton.textContent = original;
+                    say("error", error.message || String(error));
+                    return;
+                }
+                if (data.state === "running") {
+                    buildButton.textContent = `${T.stitchWorking} ${data.percent || 0}%`;
+                    say("info", `${T.stitchWorking} ${data.percent || 0}%`);
+                    pollTimer = window.setTimeout(poll, 700);
+                    return;
+                }
+                buildButton.disabled = false;
+                buildButton.textContent = original;
+                if (data.state === "done" && data.result) {
+                    const note = `${data.result.filename} · ${started.width} × ${started.height}`;
+                    toast("success", T.stitchDone, note);
+                    closeStitchDialog();
+                    void current?.refreshStats?.();
+                    void current?.reload?.();
+                    return;
+                }
+                say("error", `${T.stitchFailed}：${data.message || ""}`);
+            };
+            pollTimer = window.setTimeout(poll, 500);
+        } catch (error) {
+            buildButton.disabled = false;
+            buildButton.textContent = original;
+            say("error", error.message || String(error));
+        }
+    });
+
+    renderList();
+    paintCanvas();
+    paintBadge();
+    loadClip(0);
+    seekVideo(view.clips[0].in);
 }
 
 function renderOrganizeResult(status, result) {
