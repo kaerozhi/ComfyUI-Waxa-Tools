@@ -141,7 +141,9 @@
 }
 
 .waxa-assets-modal.waxa-assets-standalone {
-    width: 100vw;
+    /* 100% instead of 100vw: 100vw counts the scrollbar gutter and pushes the
+       page into a horizontal scroll. */
+    width: 100%;
     max-width: none;
     height: 100vh;
     max-height: none;
@@ -241,6 +243,13 @@
 .waxa-assets-modal textarea,
 .waxa-assets-modal select {
     box-sizing: border-box;
+    max-width: 100%;
+}
+
+/* A single over-wide child is all it takes to give the dialog body a
+   horizontal scrollbar, so cap every direct child as well. */
+.waxa-assets-body > * {
+    min-width: 0;
     max-width: 100%;
 }
 
@@ -1163,6 +1172,8 @@
 .waxa-assets-pager {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 8px;
 }
 
@@ -1182,6 +1193,14 @@
 .waxa-assets-pagetotal {
     color: var(--descrip-text, #a0a0a0);
     font-size: 12px;
+}
+
+/* "共 80,883 个" reads as the lead-in of the pager, not as another control. */
+.waxa-assets-pagercount {
+    margin-right: 10px;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 12px;
+    white-space: nowrap;
 }
 
 /* ---------- lightbox ---------- */

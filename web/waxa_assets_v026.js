@@ -54,6 +54,7 @@ const STRINGS = {
         moreFilters: "排序和筛选",
         compactFilters: "筛选面板",
         resultsHint: "按评分、标签、元数据与工作流检索全库，可按时间 / 名称 / 评分排序",
+        stats: "库内共 {image} 张图片 · {video} 个视频 · {audio} 个音频",
         loading: "加载中…",
         empty: "没有匹配的资产",
         count: "共 {n} 个",
@@ -235,6 +236,7 @@ const STRINGS = {
         compactFilters: "Filter panel",
         resultsHint:
             "Search the full library by rating, tags, metadata and workflow; sort by time, name or rating",
+        stats: "{image} images · {video} videos · {audio} audio files in the library",
         loading: "Loading…",
         empty: "No matching assets",
         count: "{n} assets",
@@ -930,6 +932,12 @@ function closeTagDialog() {
     if (!state.tagDialog) return;
     state.tagDialog.backdrop.remove();
     state.tagDialog = null;
+}
+
+/** 80883 -> "80,883": six-digit totals are unreadable without separators. */
+function formatCount(value) {
+    const number = Number(value || 0);
+    return Number.isFinite(number) ? number.toLocaleString() : "0";
 }
 
 function metaText(asset, key) {
@@ -2435,10 +2443,13 @@ async function openResults(options = {}) {
 
     const header = element("header", "waxa-assets-header");
     const heading = element("div", "waxa-assets-heading");
+    // Second line does double duty: it reads as a description until the library
+    // counts arrive, then becomes the counts. No extra row is spent on numbers.
+    const subtitle = element("p", "waxa-assets-subtitle", T.resultsHint);
     heading.append(
         element("span", "waxa-assets-kicker", `Waxa · v${PLUGIN_VERSION}`),
         element("h2", "", T.resultsTitle),
-        element("p", "waxa-assets-subtitle", T.resultsHint),
+        subtitle,
     );
     const close = element("button", "waxa-assets-close", "×");
     close.type = "button";
@@ -2457,6 +2468,22 @@ async function openResults(options = {}) {
         headerActions.append(popout, close);
     }
     header.append(heading, headerActions);
+
+    // Library totals, deliberately unfiltered: the header describes the shelf,
+    // the pager describes the current filter.
+    const refreshStats = async () => {
+        try {
+            const stats = await apiJson("/waxa/assets/stats");
+            if (!stats || stats.error) return;
+            subtitle.textContent = T.stats
+                .replace("{image}", formatCount(stats.image))
+                .replace("{video}", formatCount(stats.video))
+                .replace("{audio}", formatCount(stats.audio));
+        } catch {
+            // Numbers are a nicety; the descriptive line can stay.
+        }
+    };
+    void refreshStats();
 
     const toolbar = element("div", "waxa-assets-toolbar waxa-assets-toolbar-single");
 
@@ -2714,6 +2741,7 @@ async function openResults(options = {}) {
 
     const footer = element("div", "waxa-assets-footer waxa-assets-results-footer");
     const pager = element("div", "waxa-assets-pager");
+    const pagerCount = element("span", "waxa-assets-pagercount", "");
     const prevBtn = element("button", "waxa-assets-button", "‹ " + T.prevPage);
     const nextBtn = element("button", "waxa-assets-button", T.nextPage + " ›");
     const pageInput = element("input", "waxa-assets-pageinput");
@@ -2723,7 +2751,7 @@ async function openResults(options = {}) {
     const pageTotal = element("span", "waxa-assets-pagetotal", "/ 1");
     prevBtn.type = "button";
     nextBtn.type = "button";
-    pager.append(prevBtn, pageInput, pageTotal, nextBtn);
+    pager.append(pagerCount, prevBtn, pageInput, pageTotal, nextBtn);
     footer.append(pager);
 
     // ------------------------------------------------------------- batch bar
@@ -2830,6 +2858,7 @@ async function openResults(options = {}) {
         batchBar,
         batchCount,
         fetchPage: null,
+        refreshStats,
         reload: null,
         cleanup: null,
     };
@@ -2886,6 +2915,9 @@ async function openResults(options = {}) {
         pageInput.value = String(current.page);
         pageInput.max = String(pages);
         pageTotal.textContent = `/ ${pages}`;
+        // The filtered total belongs next to the pager: it answers "how much of
+        // the library am I looking at", which is a question about this page.
+        pagerCount.textContent = T.count.replace("{n}", formatCount(current.total));
         prevBtn.disabled = current.page <= 1;
         nextBtn.disabled = current.page >= pages;
     };
@@ -2944,7 +2976,10 @@ async function openResults(options = {}) {
             runFilters();
         }
     });
-    refresh.addEventListener("click", () => void current.fetchPage(current.page));
+    refresh.addEventListener("click", () => {
+        void current.fetchPage(current.page);
+        void current.refreshStats?.();
+    });
     const onMarqueeDown = (event) => startMarquee(current, event);
     scroll.addEventListener("pointerdown", onMarqueeDown);
     prevBtn.addEventListener("click", () => goToPage(current.page - 1));
@@ -3180,7 +3215,9 @@ async function openResults(options = {}) {
         current.loading = true;
         current.page = page;
         status.dataset.kind = "info";
-        status.textContent = T.loading;
+        // Paging keeps the old grid on screen; only a cold load needs the hint,
+        // and only then does the row cost a layout shift.
+        status.textContent = current.items.length ? "" : T.loading;
         try {
             const params = new URLSearchParams();
             params.set("limit", String(PAGE_SIZE));
@@ -3236,10 +3273,10 @@ async function openResults(options = {}) {
             paintSelection(current);
             updatePager();
             persistFilters();
+            // The row only exists for messages now; the count moved into the
+            // pager, where it sits next to what it describes.
             status.dataset.kind = "info";
-            status.textContent =
-                T.count.replace("{n}", String(current.total)) +
-                (current.folder ? ` · ${current.folder}` : "");
+            status.textContent = "";
         } catch (error) {
             if (token !== current.token) return;
             if (error.status === 409 && error.payload?.error === "index_missing") {
@@ -3255,8 +3292,11 @@ async function openResults(options = {}) {
             if (token === current.token) current.loading = false;
         }
     };
-    current.reload = (reset = false) =>
-        current.fetchPage(reset ? 1 : current.page || 1);
+    current.reload = (reset = false) => {
+        // Removals change the totals too, so keep the header sentence honest.
+        void current.refreshStats?.();
+        return current.fetchPage(reset ? 1 : current.page || 1);
+    };
 
     const onKeyDown = (event) => {
         if (event.key !== "Escape") return;
@@ -3704,7 +3744,7 @@ export async function bootStandalone() {
     console.info(`[waxa-assets] v${PLUGIN_VERSION} standalone`);
     const stylesheet = document.createElement("link");
     stylesheet.rel = "stylesheet";
-    stylesheet.href = new URL("./waxa_assets_v026.css", import.meta.url).href;
+    stylesheet.href = new URL(`./waxa_assets_v026.css?v=${PLUGIN_VERSION}`, import.meta.url).href;
     document.head.append(stylesheet);
     applyStandaloneShell();
     const enabled = await checkAssets();
@@ -3729,7 +3769,7 @@ if (app) {
             }
             const stylesheet = document.createElement("link");
             stylesheet.rel = "stylesheet";
-            stylesheet.href = new URL("./waxa_assets_v026.css", import.meta.url).href;
+            stylesheet.href = new URL(`./waxa_assets_v026.css?v=${PLUGIN_VERSION}`, import.meta.url).href;
             document.head.append(stylesheet);
             installHooks();
             // Lets the manager page hand a workflow to this tab instead of

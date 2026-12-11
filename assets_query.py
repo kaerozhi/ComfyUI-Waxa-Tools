@@ -325,6 +325,37 @@ def _tags_sync(limit: int) -> dict[str, Any]:
     return {"tags": [{"name": row[0], "count": row[1]} for row in rows]}
 
 
+def _stats_sync() -> dict[str, int]:
+    """Library-wide counts, split the way the header sentence reads them.
+
+    Deliberately unfiltered: this line describes the library, not the current
+    query. Only the three media groups are counted, which is exactly what the
+    default browser view shows (models live in a different source).
+    """
+    db_path = _assets_db_path()
+    if not os.path.exists(db_path):
+        raise RuntimeError("asset database not found")
+
+    con = sqlite3.connect(
+        f"file:{db_path}?mode=ro", uri=True, timeout=15, check_same_thread=False
+    )
+    try:
+        counts: dict[str, int] = {}
+        for group, extensions in EXTENSION_GROUPS.items():
+            clauses = " or ".join(["lower(ac.path) like ?" for _ in extensions])
+            counts[group] = con.execute(
+                "select count(*) from assets a "
+                "join asset_contents ac on ac.id = a.content_id "
+                f"where ac.is_missing = 0 and ({clauses})",
+                [f"%{extension}" for extension in extensions],
+            ).fetchone()[0]
+    finally:
+        con.close()
+
+    counts["total"] = counts["image"] + counts["video"] + counts["audio"]
+    return counts
+
+
 def _query_sync(query: dict[str, str]) -> dict[str, Any]:
     db_path = _assets_db_path()
     if not os.path.exists(db_path):
@@ -1208,6 +1239,16 @@ async def query_assets(request: web.Request) -> web.Response:
     return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
 
+async def asset_stats(_request: web.Request) -> web.Response:
+    try:
+        payload = await asyncio.to_thread(_stats_sync)
+    except Exception as error:  # noqa: BLE001 - a missing index just means no numbers
+        return web.json_response(
+            {"error": "stats_failed", "message": str(error)}, status=200
+        )
+    return web.json_response(payload, headers={"Cache-Control": "no-store"})
+
+
 async def index_start(_request: web.Request) -> web.Response:
     started = _start_index()
     return web.json_response(
@@ -1298,6 +1339,9 @@ STANDALONE_PAGE = """<!doctype html>
         background: #1b1b1b;
         color: #e8e8e8;
         font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        /* Everything scrolls inside the manager; a page-level gutter would just
+           shift the layout and add a second scrollbar. */
+        overflow: hidden;
     }
 </style>
 </head>
@@ -1325,6 +1369,26 @@ def _web_directory() -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 
 
+async def assets_static(request: web.Request) -> web.Response:
+    """Serve the page's own module and stylesheet, always revalidated.
+
+    ``routes.static`` lets the browser hold on to the files on a heuristic, so
+    a stylesheet fix could sit unread in the cache until the tab was forced to
+    reload. ``no-cache`` keeps the ETag revalidation (304s stay cheap) while
+    guaranteeing the next load sees the current file.
+    """
+    web_dir = os.path.normpath(_web_directory())
+    tail = request.match_info.get("tail", "")
+    target = os.path.normpath(os.path.join(web_dir, tail))
+    try:
+        inside = os.path.commonpath([web_dir, target]) == web_dir
+    except ValueError:
+        inside = False
+    if not inside or not os.path.isfile(target):
+        raise web.HTTPNotFound()
+    return web.FileResponse(target, headers={"Cache-Control": "no-cache"})
+
+
 def register_routes() -> None:
     global _ROUTES_REGISTERED
     if _ROUTES_REGISTERED or os.environ.get("WAXA_DISABLE_ROUTES") == "1":
@@ -1346,10 +1410,11 @@ def register_routes() -> None:
     web_dir = _web_directory()
     if os.path.isdir(web_dir):
         try:
-            routes.static("/waxa/static", web_dir)
+            routes.get("/waxa/static/{tail:.*}")(assets_static)
         except Exception as error:  # noqa: BLE001 - route already mounted
             print(f"[waxa-tools] /waxa/static not mounted: {error}")
     routes.get("/waxa/assets/query")(query_assets)
+    routes.get("/waxa/assets/stats")(asset_stats)
     routes.post("/waxa/assets/index")(index_start)
     routes.get("/waxa/assets/index/status")(index_status)
     routes.get("/waxa/assets/meta")(asset_meta)
