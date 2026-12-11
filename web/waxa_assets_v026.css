@@ -2679,6 +2679,13 @@
     height: min(860px, calc(100vh - 32px));
 }
 
+/* The output sheet lives in the strip's box, and on a short window that box is
+   a letterbox: the form got a hundred pixels while the picture kept the screen.
+   Opening the sheet hands some height back, so the form is what you see. */
+.waxa-assets-stitch.is-settings .waxa-stitch-stage {
+    height: clamp(160px, 30vh, 300px);
+}
+
 .waxa-stitch-stage {
     position: relative;
     display: flex;
@@ -3014,6 +3021,10 @@
 .waxa-stitch-settings {
     position: absolute;
     inset: 0;
+    /* The strip's own layers (range 1, playhead 3, trim handle 4) are positioned
+       inside a non-stacking parent, so they compete with this sheet directly:
+       without a clearly higher number a trim handle punches through the form. */
+    z-index: 20;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -3198,6 +3209,10 @@
         margin: 0 14px;
     }
 
+    .waxa-assets-stitch.is-settings .waxa-stitch-stage {
+        height: clamp(130px, 24vh, 220px);
+    }
+
     .waxa-stitch-transport {
         padding: 6px 14px 0;
     }
@@ -3232,6 +3247,10 @@
         height: 30vh;
         margin: 0 12px;
         border-radius: 8px;
+    }
+
+    .waxa-assets-stitch.is-settings .waxa-stitch-stage {
+        height: 20vh;
     }
 
     .waxa-stitch-transport {

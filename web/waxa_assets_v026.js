@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.3";
+const PLUGIN_VERSION = "0.6.4";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -5069,6 +5069,17 @@ async function openStitchDialog(current) {
     settings.hidden = true;
     edit.append(track, settings);
 
+    /*
+     * The sheet covers the strip, and on a short window the strip is all the
+     * room there is — which left the form as a letterbox slit with the picture
+     * still owning the screen. Opening it therefore gives the stage back some
+     * height (CSS `.is-settings`), so the form is what you are looking at.
+     */
+    const setSettingsOpen = (open) => {
+        settings.hidden = !open;
+        modal.classList.toggle("is-settings", open);
+    };
+
     const status = element("div", "waxa-stitch-status");
     status.hidden = true;
     const footer = element("footer", "waxa-assets-footer");
@@ -6056,9 +6067,7 @@ async function openStitchDialog(current) {
     });
     const settingsDone = element("button", "waxa-assets-button", T.stitchSettingsDone);
     settingsDone.type = "button";
-    settingsDone.addEventListener("click", () => {
-        settings.hidden = true;
-    });
+    settingsDone.addEventListener("click", () => setSettingsOpen(false));
 
     const audioField = element("div", "waxa-assets-field");
     audioField.append(
@@ -6083,9 +6092,7 @@ async function openStitchDialog(current) {
 
     const settingsButton = element("button", "waxa-assets-button", T.stitchSettings);
     settingsButton.type = "button";
-    settingsButton.addEventListener("click", () => {
-        settings.hidden = false;
-    });
+    settingsButton.addEventListener("click", () => setSettingsOpen(true));
 
     const exportButton = element("button", "waxa-assets-button", T.stitchExport);
     exportButton.type = "button";
