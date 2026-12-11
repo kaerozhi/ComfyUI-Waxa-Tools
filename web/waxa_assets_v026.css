@@ -93,11 +93,11 @@
 
 /* ---------- modal shell ---------- */
 
-/* One accent for the whole surface (stars, selection, batch bar). Declared on
-   :root because the lightbox and the marquee are appended to <body>, outside
-   the dialog that would otherwise carry the variable. */
+/* One accent for the whole surface (stars, selection, batch bar): parrot green.
+   Declared on :root because the lightbox and the marquee are appended to
+   <body>, outside the dialog that would otherwise carry the variable. */
 :root {
-    --waxa-accent: var(--p-primary-color, #5b9dff);
+    --waxa-accent: #008e59;
     --waxa-accent-strong: color-mix(in srgb, var(--waxa-accent) 74%, #0b1a33);
 }
 
@@ -178,7 +178,7 @@
 }
 
 .waxa-assets-kicker {
-    color: var(--p-primary-color, #5b9dff);
+    color: var(--waxa-accent, #008e59);
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.12em;
@@ -290,7 +290,7 @@
 
 .waxa-assets-textarea:focus,
 .waxa-assets-input:focus {
-    border-color: var(--p-primary-color, #5b9dff);
+    border-color: var(--waxa-accent, #008e59);
     outline: none;
 }
 
@@ -497,7 +497,7 @@
 }
 
 .waxa-assets-tab.is-active {
-    border-bottom-color: var(--p-primary-color, #5b9dff);
+    border-bottom-color: var(--waxa-accent, #008e59);
     color: var(--input-text, #fff);
     font-weight: 600;
 }
@@ -727,11 +727,14 @@
 }
 
 .waxa-assets-select:focus {
-    border-color: var(--p-primary-color, #5b9dff);
+    border-color: var(--waxa-accent, #008e59);
     outline: none;
 }
 
 .waxa-assets-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     height: 30px;
     padding: 0 10px;
     flex: 0 0 auto;
@@ -742,7 +745,7 @@
     cursor: pointer;
     font-family: inherit;
     font-size: 12px;
-    line-height: 28px;
+    line-height: 1;
     white-space: nowrap;
     transition: background 120ms ease, border-color 120ms ease;
 }
@@ -761,20 +764,20 @@
 
 .waxa-assets-chip.is-active {
     border-color: transparent;
-    background: var(--p-primary-color, #5b9dff);
+    background: var(--waxa-accent, #008e59);
     color: #fff;
 }
 
 /* Same idea, different meaning: the compact panel button keeps a marker while
    filters are active, even when the panel itself is closed. */
 .waxa-assets-chip.has-filters {
-    border-color: var(--p-primary-color, #5b9dff);
-    color: var(--p-primary-color, #5b9dff);
+    border-color: var(--waxa-accent, #008e59);
+    color: var(--waxa-accent, #008e59);
 }
 
 .waxa-assets-chip.primary {
     border-color: transparent;
-    background: var(--p-primary-color, #5b9dff);
+    background: var(--waxa-accent, #008e59);
     color: #fff;
 }
 
@@ -876,7 +879,7 @@
     border: 0;
     border-radius: 4px;
     background: none;
-    color: var(--p-primary-color, #5b9dff);
+    color: var(--waxa-accent, #008e59);
     cursor: pointer;
     font-family: inherit;
     font-size: 11px;
@@ -1034,12 +1037,12 @@
 .waxa-assets-check.is-on {
     color: #fff;
     border-color: transparent;
-    background: var(--p-primary-color, #5b9dff);
+    background: var(--waxa-accent, #008e59);
 }
 
 .waxa-assets-tile.is-selected {
-    border-color: var(--p-primary-color, #5b9dff);
-    box-shadow: 0 0 0 1px var(--p-primary-color, #5b9dff) inset;
+    border-color: var(--waxa-accent, #008e59);
+    box-shadow: 0 0 0 1px var(--waxa-accent, #008e59) inset;
 }
 
 .waxa-assets-tile-media img,
@@ -1157,7 +1160,7 @@
 
 .waxa-assets-badge[data-kind="wf"] {
     border-color: rgb(91 157 255 / 0.5);
-    color: var(--p-primary-color, #5b9dff);
+    color: var(--waxa-accent, #008e59);
 }
 
 .waxa-assets-result-actions {
@@ -1240,7 +1243,12 @@
 }
 
 .waxa-assets-button {
-    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* Same height as a field: buttons standing taller than the inputs next to
+       them read as a layout mistake, not as emphasis. */
+    height: 30px;
     padding: 0 14px;
     border: 1px solid transparent;
     border-radius: 7px;
@@ -1257,7 +1265,7 @@
 
 .waxa-assets-button.primary {
     border-color: transparent;
-    background: var(--p-primary-color, #5b9dff);
+    background: var(--waxa-accent, #008e59);
     color: #fff;
 }
 
@@ -1302,7 +1310,7 @@
 }
 
 .waxa-assets-filterlabel {
-    color: var(--p-primary-color, #5b9dff);
+    color: var(--waxa-accent, #008e59);
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.1em;
@@ -1318,7 +1326,7 @@
     padding: 0 14px;
     border: 1px solid transparent;
     border-radius: 999px;
-    background: var(--p-primary-color, #5b9dff);
+    background: var(--waxa-accent, #008e59);
     color: #fff;
     cursor: pointer;
     font-family: inherit;
@@ -1341,7 +1349,7 @@
     padding: 0 12px;
     border: 1px solid transparent;
     border-radius: 7px;
-    background: var(--p-primary-color, #5b9dff);
+    background: var(--waxa-accent, #008e59);
     color: #fff;
     cursor: pointer;
     font-family: inherit;
@@ -1395,6 +1403,16 @@
     display: none;
 }
 
+/* Fixed-width panels with their own padding: without border-box the padding is
+   added on top of the width, which is what pushed the info panel past the right
+   edge and the filter panel off the screen on a phone. */
+.waxa-assets-popover,
+.waxa-assets-compactpanel,
+.waxa-assets-lightbox-info,
+.waxa-assets-menu {
+    box-sizing: border-box;
+}
+
 .waxa-assets-popover {
     position: absolute;
     top: calc(100% + 6px);
@@ -1435,7 +1453,10 @@
     padding-top: 2px;
 }
 
-.waxa-assets-check {
+/* A labelled checkbox row. Named apart from .waxa-assets-check, which is the
+   absolutely positioned checkbox on a tile: sharing that class squashed every
+   dialog's first row into a 30px box at the top-left of the modal. */
+.waxa-assets-checkrow {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -1444,8 +1465,9 @@
     font-size: 12px;
 }
 
-.waxa-assets-check input {
-    accent-color: var(--p-primary-color, #5b9dff);
+.waxa-assets-checkrow input {
+    flex: none;
+    accent-color: var(--waxa-accent, #008e59);
 }
 
 .waxa-assets-date {
@@ -1593,7 +1615,7 @@
 }
 
 .waxa-assets-lightbox-link {
-    color: var(--p-primary-color, #5b9dff);
+    color: var(--waxa-accent, #008e59);
     text-decoration: none;
     white-space: nowrap;
 }
@@ -1780,7 +1802,7 @@
 }
 
 .waxa-assets-menu-item:hover:not(:disabled) {
-    background: var(--p-primary-color, #5b9dff);
+    background: var(--waxa-accent, #008e59);
     color: #fff;
 }
 
@@ -1800,7 +1822,7 @@
     max-width: 360px;
     padding: 12px 14px;
     border: 1px solid var(--border-color, #3c3c3c);
-    border-left: 3px solid var(--p-primary-color, #5b9dff);
+    border-left: 3px solid var(--waxa-accent, #008e59);
     border-radius: 10px;
     background: var(--comfy-menu-bg, #202020);
     color: var(--fg-color, #e8e8e8);
@@ -2281,9 +2303,7 @@
         flex: 1 1 100%;
         justify-content: space-between;
         margin-left: 0;
-    }
-
-    .waxa-assets-filtergroup {
+    }    .waxa-assets-filtergroup {
         flex: 1 1 100%;
         flex-wrap: wrap;
         margin-left: 0;
@@ -2365,9 +2385,35 @@
         font-size: 16px;
     }
 
+    .waxa-assets-input,
+    .waxa-assets-select,
+    .waxa-assets-date,
+    .waxa-assets-pageinput {
+        /* Chips are 40px on touch; fields follow so a row reads as one height. */
+        height: 40px;
+    }
+
     .waxa-assets-button,
     .waxa-assets-chip {
         min-height: 40px;
+    }
+
+    /* Four toolbar actions, four equal columns, edge to edge. */
+    .waxa-assets-compactwrap {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    .waxa-assets-compactwrap .waxa-assets-chip {
+        width: 100%;
+    }
+
+    /* Anchored to the same 12px gutter as the toolbar, not to the chip. */
+    .waxa-assets-compactpanel {
+        left: 0;
+        right: 0;
+        width: auto;
     }
 
     .waxa-assets-tabs {

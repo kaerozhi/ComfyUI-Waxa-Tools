@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.5.0";
+const PLUGIN_VERSION = "0.5.1";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -2014,7 +2014,7 @@ function buildSelect(choices, value, onChange, prefix = "") {
 }
 
 function checkboxRow(label, checked, onChange) {
-    const row = element("label", "waxa-assets-check");
+    const row = element("label", "waxa-assets-checkrow");
     const input = element("input");
     input.type = "checkbox";
     input.checked = Boolean(checked);
@@ -4823,7 +4823,7 @@ function applyStandaloneShell() {
         "data:image/svg+xml," +
         encodeURIComponent(
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" ' +
-                'stroke="#5b9dff" stroke-width="1.6" stroke-linejoin="round">' +
+                'stroke="#008e59" stroke-width="1.6" stroke-linejoin="round">' +
                 '<rect x="1.5" y="1.5" width="5.4" height="5.4" rx="1.2"/>' +
                 '<rect x="9.1" y="1.5" width="5.4" height="5.4" rx="1.2"/>' +
                 '<rect x="1.5" y="9.1" width="5.4" height="5.4" rx="1.2"/>' +
