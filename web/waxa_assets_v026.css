@@ -231,7 +231,17 @@
     flex-direction: column;
     gap: 10px;
     padding: 18px 20px;
-    overflow: auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+/* Full-width inputs plus their own padding overflowed the dialog by exactly
+   that padding, which is where the stray horizontal scrollbar came from. */
+.waxa-assets-modal input,
+.waxa-assets-modal textarea,
+.waxa-assets-modal select {
+    box-sizing: border-box;
+    max-width: 100%;
 }
 
 .waxa-assets-textarea {

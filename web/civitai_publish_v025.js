@@ -794,7 +794,8 @@ async function openPublishDialog(asset) {
     const assetBox = element("div", "waxa-civitai-asset");
     const thumb = element("img", "waxa-civitai-thumb");
     thumb.alt = asset.title || asset.filename;
-    thumb.src = asset.previewUrl;
+    if (asset.previewUrl) thumb.src = asset.previewUrl;
+    else thumb.remove();
     const assetMeta = element("div", "waxa-civitai-asset-meta");
     assetMeta.append(
         element("strong", "", asset.title || asset.filename),

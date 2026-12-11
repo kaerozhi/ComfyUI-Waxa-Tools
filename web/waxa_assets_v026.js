@@ -1330,13 +1330,19 @@ async function exportWorkflow(asset) {
  */
 function publishDescriptor(asset) {
     const fallbackTitle = String(asset?.name || "").replace(/\.[^.]+$/, "");
+    const metadata = asset?.user_metadata || {};
+    const sysTags = new Set(["input", "output", "temp", "models", "missing", "preview"]);
     return {
         filename: asset?.filename,
         type: asset?.source,
         subfolder: asset?.subfolder || "",
-        title: metaText(asset, TITLE_META).trim() || fallbackTitle,
-        description: metaText(asset, DESCRIPTION_META).trim(),
-        tags: assetTags(asset),
+        title: String(metadata[TITLE_META] || "").trim() || fallbackTitle,
+        description: String(metadata[DESCRIPTION_META] || "").trim(),
+        // System tags exist only inside ComfyUI; posting them as Civitai tags
+        // would just add noise.
+        tags: assetTags(asset).filter((tag) => !sysTags.has(tag.toLowerCase())),
+        // Only still images make sense here: the dialog renders an <img>.
+        previewUrl: asset?.kind === "image" ? previewUrl(asset) : "",
     };
 }
 
@@ -1379,6 +1385,7 @@ async function deleteAsset(asset, current, deleteFile = false, options = {}) {
 // ----------------------------------------------------------------------- batch
 
 const BATCH_RATING_CHOICES = [
+    ["", () => T.batchRate],
     ["0", () => T.batchRateClear],
     ["5", "★5"],
     ["4", "★4"],
@@ -2728,16 +2735,17 @@ async function openResults(options = {}) {
     const batchCount = element("span", "waxa-assets-batchcount", "");
     const batchRating = buildSelect(
         BATCH_RATING_CHOICES,
-        "0",
+        "",
         (value) => {
+            if (!value) return;
             // Snap back to the neutral entry so the control never looks like a
             // statement about the current selection.
-            batchRating.value = "0";
+            batchRating.value = "";
             const first = batchRating.options[0];
             if (first) batchRating.title = first.textContent.trim();
             void batchRate(current, Number(value));
         },
-        T.batchRate,
+        "",
     );
     const batchTagInput = element("input", "waxa-assets-input");
     batchTagInput.placeholder = T.batchTagPlaceholder;
