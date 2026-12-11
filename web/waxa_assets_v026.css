@@ -1541,7 +1541,7 @@
     align-items: center;
     justify-content: center;
     gap: 12px;
-    padding: 24px 72px 64px;
+    padding: 24px 72px;
     background: rgb(0 0 0 / 0.92);
     font-family: var(--font-family, system-ui, sans-serif);
 }
@@ -1605,117 +1605,125 @@
     background: rgb(255 255 255 / 0.12);
 }
 
-.waxa-assets-lightbox-bar {
-    position: absolute;
-    left: 24px;
-    right: 24px;
-    bottom: 16px;
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    color: rgb(255 255 255 / 0.85);
-    font-size: 12px;
+/* ---------- detail panel header ---------- */
+
+/* Name, rating and the two destructive actions live at the top of the panel.
+   They used to be an absolutely positioned bar along the bottom of the overlay,
+   which sat on top of this panel's own text on phones and tablets. */
+.waxa-assets-detail-head {
+    flex: none;
+    padding: 12px 14px 10px;
+    border-bottom: 1px solid rgb(255 255 255 / 0.1);
 }
 
-.waxa-assets-lightbox-title {
-    flex: 1;
+.waxa-assets-detail-namerow {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+}
+
+.waxa-assets-detail-name {
+    flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
+    color: #f0f0f0;
+    font-size: 12px;
+    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.waxa-assets-lightbox-counter {
-    color: rgb(255 255 255 / 0.6);
+.waxa-assets-detail-counter {
+    flex: none;
+    color: rgb(255 255 255 / 0.5);
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
 }
 
-.waxa-assets-lightbox-link {
+.waxa-assets-detail-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 8px;
+}
+
+.waxa-assets-detail-star {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: rgb(255 255 255 / 0.26);
+    font-size: 16px;
+    line-height: 28px;
+    cursor: pointer;
+}
+
+.waxa-assets-detail-star:hover {
+    background: rgb(255 255 255 / 0.08);
+}
+
+.waxa-assets-detail-star.is-on {
+    color: #ffc93c;
+}
+
+.waxa-assets-detail-link {
+    margin-left: auto;
     color: var(--waxa-accent, #008e59);
+    font-size: 11px;
     text-decoration: none;
     white-space: nowrap;
 }
 
-.waxa-assets-lightbox-link:hover {
+.waxa-assets-detail-link:hover {
     text-decoration: underline;
 }
 
-/* Keyboard hints ride on the right of the lightbox bar. */
-.waxa-assets-lightbox-keys {
-    margin-left: auto;
-    color: rgb(255 255 255 / 0.45);
-    white-space: nowrap;
-}
-
-/* A thumb cannot press "A" or "3", so the handful of operations that make
-   sense without a keyboard get their own row. It only shows up on touch or a
-   narrow window; a desktop with a keyboard keeps the hint line. */
-.waxa-assets-lightbox-touch {
-    display: none;
-    flex: 0 0 100%;
-    align-items: center;
-    gap: 4px;
-    margin-top: 2px;
-}
-
-.waxa-assets-lightbox-star {
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    border: 0;
-    border-radius: 8px;
-    background: none;
-    color: rgb(255 255 255 / 0.28);
-    font-size: 17px;
-    line-height: 32px;
-    cursor: pointer;
-}
-
-.waxa-assets-lightbox-star.is-on {
-    color: #ffc93c;
-}
-
-.waxa-assets-lightbox-spacer {
-    flex: 1;
-}
-
-.waxa-assets-lightbox-action {
-    height: 32px;
-    padding: 0 12px;
-    border: 1px solid rgb(255 255 255 / 0.22);
-    border-radius: 8px;
+.waxa-assets-detail-action {
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid rgb(255 255 255 / 0.2);
+    border-radius: 7px;
     background: rgb(255 255 255 / 0.06);
     color: rgb(255 255 255 / 0.88);
     font-family: inherit;
-    font-size: 12px;
+    font-size: 11px;
     cursor: pointer;
 }
 
-.waxa-assets-lightbox-action:disabled {
+.waxa-assets-detail-action:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.14);
+}
+
+.waxa-assets-detail-action:disabled {
     opacity: 0.5;
     cursor: default;
 }
 
-.waxa-assets-lightbox-action.is-danger {
+.waxa-assets-detail-action.is-danger {
     border-color: rgb(255 108 108 / 0.45);
     color: #ff9d9d;
 }
 
-@media (hover: none), (max-width: 560px) {
-    .waxa-assets-lightbox-touch {
-        display: flex;
-    }
+.waxa-assets-detail-keys {
+    margin-top: 6px;
+    color: rgb(255 255 255 / 0.32);
+    font-size: 10px;
+    line-height: 1.5;
 }
 
-/* The extra row needs its own room on a tablet, where the phone block below
-   does not apply. */
-@media (hover: none) {
-    .waxa-assets-lightbox {
-        padding-bottom: 112px;
-    }
+.waxa-assets-detail-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 12px 14px 14px;
+    overflow-y: auto;
+}
 
-    .waxa-assets-lightbox-stage img,
-    .waxa-assets-lightbox-stage video {
-        max-height: calc(100dvh - 214px);
+/* A phone has no keyboard, so the hint line is noise there. */
+@media (hover: none) {
+    .waxa-assets-detail-keys {
+        display: none;
     }
 }
 
@@ -2143,7 +2151,7 @@
     justify-content: center;
     gap: 14px;
     width: 100%;
-    height: calc(100vh - 108px);
+    height: calc(100vh - 48px);
     min-height: 0;
 }
 
@@ -2155,14 +2163,18 @@
 
 .waxa-assets-lightbox-body .waxa-assets-lightbox-stage img,
 .waxa-assets-lightbox-body .waxa-assets-lightbox-stage video {
-    max-height: calc(100vh - 128px);
+    max-height: calc(100vh - 48px);
 }
 
 .waxa-assets-lightbox-info {
     flex: 0 0 360px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
     max-width: 40vw;
-    overflow-y: auto;
-    padding: 14px 15px;
+    /* The header stays put while the panel body scrolls. */
+    overflow: hidden;
+    padding: 0;
     border: 1px solid rgb(255 255 255 / 0.1);
     border-radius: 10px;
     background: rgb(20 20 22 / 0.92);
@@ -2170,19 +2182,6 @@
     font-size: 12px;
     line-height: 1.55;
     text-align: left;
-}
-
-.waxa-assets-gen-titlebar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 10px;
-}
-
-.waxa-assets-gen-titlebar h3 {
-    margin: 0;
-    font-size: 15px;
 }
 
 .waxa-assets-gen-copy {
@@ -2205,8 +2204,8 @@
     cursor: default;
 }
 
-/* 编辑 / 发布 sit together on the right of an info heading. */
-.waxa-assets-info-actions {
+/* 编辑 / 发布 / 复制全部 sit together on the right of a panel heading. */
+.waxa-assets-head-actions {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -2300,16 +2299,31 @@
 }
 
 @media (max-width: 900px) {
+    /* Stacked: picture on top, panel below. The stage has to be allowed to
+       shrink, otherwise the picture pushes the panel out of the viewport and
+       anything pinned to the bottom of the overlay lands on top of it. */
     .waxa-assets-lightbox-body {
         flex-direction: column;
         height: calc(100vh - 120px);
+        gap: 10px;
+    }
+
+    .waxa-assets-lightbox-body .waxa-assets-lightbox-stage {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: hidden;
+    }
+
+    .waxa-assets-lightbox-body .waxa-assets-lightbox-stage img,
+    .waxa-assets-lightbox-body .waxa-assets-lightbox-stage video {
+        max-height: 100%;
     }
 
     .waxa-assets-lightbox-info {
         flex: 0 0 auto;
         width: 100%;
         max-width: none;
-        max-height: 38vh;
+        max-height: 42vh;
     }
 }
 
@@ -2576,14 +2590,10 @@
         max-width: 200px;
     }
 
-    /* Lightbox: keyboard hints are dead weight, the arrows sit closer to the
-       edge and the bar wraps instead of overflowing. */
+    /* Lightbox: the arrows sit closer to the edge, the picture takes what is
+       left after the close button and the panel. */
     .waxa-assets-lightbox {
-        padding: 56px 6px 132px;
-    }
-
-    .waxa-assets-lightbox-keys {
-        display: none;
+        padding: 56px 6px 24px;
     }
 
     .waxa-assets-lightbox-nav {
@@ -2593,21 +2603,8 @@
         line-height: 34px;
     }
 
-    .waxa-assets-lightbox-bar {
-        left: 12px;
-        right: 12px;
-        flex-wrap: wrap;
-        gap: 6px;
-        font-size: 11px;
-    }
-
-    .waxa-assets-lightbox-stage img,
-    .waxa-assets-lightbox-stage video {
-        max-height: calc(100dvh - 224px);
-    }
-
     .waxa-assets-lightbox-body {
-        height: calc(100dvh - 204px);
+        height: calc(100dvh - 80px);
     }
 
     /* The pager keeps one row; the total is the first thing to go. */

@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.5.3";
+const PLUGIN_VERSION = "0.5.4";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -2494,7 +2494,7 @@ function assetInfoBlock(asset, onEdit) {
     const section = element("section", "waxa-assets-info");
     const head = element("div", "waxa-assets-gen-head");
     head.append(element("h4", "", T.assetInfo));
-    const headActions = element("div", "waxa-assets-info-actions");
+    const headActions = element("div", "waxa-assets-head-actions");
     const editButton = element("button", "waxa-assets-gen-copy", T.edit);
     editButton.type = "button";
     editButton.addEventListener("click", onEdit);
@@ -2660,8 +2660,11 @@ async function paintLightboxInfo(box, asset, token, isCurrent) {
         assetInfoBlock(panelAsset, () => void openTagEditor(asset.id)),
     );
 
-    const titlebar = element("div", "waxa-assets-gen-titlebar");
-    titlebar.append(element("h3", "", T.genTitle));
+    // Same small-caps heading as 资产信息: both are the top level of the panel,
+    // so they should not look like a title and a subtitle.
+    const genHead = element("div", "waxa-assets-gen-head");
+    genHead.append(element("h4", "", T.genTitle));
+    const genActions = element("div", "waxa-assets-head-actions");
     const copyAll = element("button", "waxa-assets-gen-copy", T.genCopyAll);
     copyAll.type = "button";
     copyAll.disabled = !usable;
@@ -2674,8 +2677,9 @@ async function paintLightboxInfo(box, asset, token, isCurrent) {
             window.prompt(T.genTitle, text);
         }
     });
-    titlebar.append(copyAll);
-    box.append(titlebar);
+    genActions.append(copyAll);
+    genHead.append(genActions);
+    box.append(genHead);
 
     if (!usable) {
         box.append(element("p", "waxa-assets-gen-empty", T.genNone));
@@ -2738,11 +2742,6 @@ function openLightbox(current, index) {
     const body = element("div", "waxa-assets-lightbox-body");
     const stage = element("div", "waxa-assets-lightbox-stage");
     const info = element("aside", "waxa-assets-lightbox-info");
-    const title = element("div", "waxa-assets-lightbox-title");
-    const counter = element("div", "waxa-assets-lightbox-counter");
-    const original = element("a", "waxa-assets-lightbox-link", T.lightboxOpen);
-    original.target = "_blank";
-    original.rel = "noopener";
     const prev = element("button", "waxa-assets-lightbox-nav", "‹");
     const next = element("button", "waxa-assets-lightbox-nav", "›");
     const close = element("button", "waxa-assets-lightbox-close", "×");
@@ -2750,32 +2749,41 @@ function openLightbox(current, index) {
     next.type = "button";
     close.type = "button";
     close.setAttribute("aria-label", T.close);
-    const foot = element("div", "waxa-assets-lightbox-bar");
-    const keys = [T.lightboxKeys];
-    if (civitaiEnabled()) keys.push("P " + T.menuPublish);
-    if (piclistEnabled()) keys.push("U " + T.upload);
-    // A phone has no keyboard, so the two operations worth doing with a thumb
-    // become buttons. Anything that needs typing (tags, description) stays on
-    // the desktop.
-    const touchBar = element("div", "waxa-assets-lightbox-touch");
+
+    /*
+     * Everything actionable about the current asset lives at the head of the
+     * detail panel: an absolutely positioned bar at the bottom of the overlay
+     * ended up on top of the panel's own text on phones and tablets.
+     */
+    const detailHead = element("div", "waxa-assets-detail-head");
+    const nameRow = element("div", "waxa-assets-detail-namerow");
+    const detailName = element("div", "waxa-assets-detail-name");
+    const counter = element("div", "waxa-assets-detail-counter");
+    nameRow.append(detailName, counter);
+
+    const actionRow = element("div", "waxa-assets-detail-actions");
     const stars = new Map();
     for (let n = 1; n <= 5; n += 1) {
-        const star = element("button", "waxa-assets-lightbox-star", "★");
+        const star = element("button", "waxa-assets-detail-star", "★");
         star.type = "button";
         star.title = `${T.rating} ${n}`;
         star.addEventListener("click", async () => {
             const active = current.items[position];
             if (!active) return;
-            const current0 = Number(active.rating) || 0;
+            const was = Number(active.rating) || 0;
             // Tapping the same star clears it, like the star row on a tile.
-            await changeRating(active.id, current0 === n ? 0 : n);
-            active.rating = current0 === n ? 0 : n;
-            syncTouch();
+            const nextRating = was === n ? 0 : n;
+            await changeRating(active.id, nextRating);
+            active.rating = nextRating;
+            syncDetail();
         });
         stars.set(n, star);
-        touchBar.append(star);
+        actionRow.append(star);
     }
-    const archive = element("button", "waxa-assets-lightbox-action", T.lbArchive);
+    const original = element("a", "waxa-assets-detail-link", T.lightboxOpen);
+    original.target = "_blank";
+    original.rel = "noopener";
+    const archive = element("button", "waxa-assets-detail-action", T.lbArchive);
     archive.type = "button";
     archive.addEventListener("click", () => {
         const active = current.items[position];
@@ -2788,7 +2796,7 @@ function openLightbox(current, index) {
     });
     const wipe = element(
         "button",
-        "waxa-assets-lightbox-action is-danger",
+        "waxa-assets-detail-action is-danger",
         T.lbDelete,
     );
     wipe.type = "button";
@@ -2801,23 +2809,28 @@ function openLightbox(current, index) {
             });
         }
     });
-    touchBar.append(element("span", "waxa-assets-lightbox-spacer"), archive, wipe);
+    actionRow.append(original, archive, wipe);
 
-    const syncTouch = () => {
+    const keys = [T.lightboxKeys];
+    if (civitaiEnabled()) keys.push("P " + T.menuPublish);
+    if (piclistEnabled()) keys.push("U " + T.upload);
+    const keysLine = element(
+        "div",
+        "waxa-assets-detail-keys",
+        keys.join(" · "),
+    );
+
+    detailHead.append(nameRow, actionRow, keysLine);
+    const panel = element("div", "waxa-assets-detail-scroll");
+    info.append(detailHead, panel);
+
+    const syncDetail = () => {
         const asset = current.items[position];
         const rating = Number(asset?.rating) || 0;
         for (const [n, star] of stars) star.classList.toggle("is-on", n <= rating);
         archive.disabled = !asset;
         wipe.disabled = !asset;
     };
-
-    foot.append(
-        title,
-        counter,
-        original,
-        element("span", "waxa-assets-lightbox-keys", keys.join(" · ")),
-        touchBar,
-    );
 
     let token = 0;
     const isCurrent = (value) => value === token;
@@ -2849,7 +2862,8 @@ function openLightbox(current, index) {
             image.alt = asset.name || "";
             stage.append(image);
         }
-        title.textContent = asset.name || "";
+        detailName.textContent = asset.name || "";
+        detailName.title = asset.name || "";
         counter.textContent = T.lightboxOf
             .replace("{i}", String(position + 1))
             .replace("{n}", String(current.items.length));
@@ -2865,8 +2879,8 @@ function openLightbox(current, index) {
             void body.offsetWidth;
             body.classList.add(slide > 0 ? "is-slide-next" : "is-slide-prev");
         }
-        syncTouch();
-        void paintLightboxInfo(info, asset, token, isCurrent);
+        syncDetail();
+        void paintLightboxInfo(panel, asset, token, isCurrent);
     };
 
     const step = (delta) => {
@@ -3004,7 +3018,7 @@ function openLightbox(current, index) {
     document.addEventListener("keydown", onKey, true);
 
     body.append(stage, info);
-    overlay.append(prev, body, next, close, foot);
+    overlay.append(prev, body, next, close);
     document.body.append(overlay);
     state.lightbox = { overlay, onKey };
     paint();
