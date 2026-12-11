@@ -1374,6 +1374,49 @@
     color: var(--descrip-text, #b8b8b8);
 }
 
+/* ---------- publish target settings ---------- */
+
+.waxa-assets-switchrow {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 9px;
+    background: var(--comfy-input-bg, #2a2a2a);
+    cursor: pointer;
+}
+
+.waxa-assets-switchrow input {
+    flex: none;
+    margin-top: 2px;
+    accent-color: var(--waxa-accent);
+}
+
+.waxa-assets-switchtext {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.waxa-assets-switchtext strong {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.waxa-assets-settingsgroup {
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 9px;
+}
+
+.waxa-assets-settingsgroup[hidden] {
+    display: none;
+}
+
 /* Rubber band for drag selection. */
 .waxa-assets-marquee {
     position: fixed;

@@ -70,6 +70,30 @@ const STRINGS = {
         ratingSaved: "评分已保存",
         ratingCleared: "评分已清除",
         failed: "操作失败",
+        settings: "设置",
+        settingsTitle: "发布与上传",
+        settingsHint:
+            "不是每个人都要这些出口，所以默认按需开启；关掉后菜单项和快捷键一起消失。",
+        settingsCivitai: "Civitai 发布",
+        settingsCivitaiHint: "右键菜单的「发布 / 快速发布」与灯箱里的 P",
+        settingsPiclist: "PicList 上传",
+        settingsPiclistHint:
+            "把资产直接送进本机 PicList（需在 PicList 设置 → 高级设置里开启上传 API）",
+        piclistUrl: "PicList 地址",
+        piclistKey: "上传密钥（远端访问才需要）",
+        piclistPicbed: "图床 ID（可选）",
+        piclistConfig: "配置名（可选）",
+        piclistTest: "测试连接",
+        piclistTesting: "正在连接 PicList…",
+        piclistOk: "PicList 连接正常",
+        piclistFail: "连不上 PicList",
+        piclistSaved: "设置已保存",
+        upload: "上传到 PicList",
+        uploading: "正在上传 {n} 个文件…",
+        uploaded: "已上传 {n} 个文件",
+        uploadCopied: "图床链接已复制",
+        uploadDisabled: "请先在设置里开启 PicList 上传",
+        uploadNoUrl: "PicList 没有返回链接，请检查图床配置",
         disabledTitle: "资产系统未开启",
         disabled:
             "请用 --enable-assets 启动 ComfyUI；否则资产没有持久 ID，无法评分和打标签。",
@@ -219,7 +243,7 @@ const STRINGS = {
         editorTitle: "编辑资产",
         editorHint:
             "标题与描述存在资产的自定义元数据里，标签会同步到 ComfyUI 的标签系统；发布到 CivitAI 时会自动读这三项。",
-        lightboxKeys: "0-5 评分 · D 删除文件 · A 归档 · P 发布 · E 编辑",
+        lightboxKeys: "0-5 评分 · D 删除文件 · A 归档 · E 编辑",
         publishMissing: "发布入口没加载（Civitai 模块未就绪）",
         archived: "已从资产管理器移除",
     },
@@ -252,6 +276,30 @@ const STRINGS = {
         ratingSaved: "Rating saved",
         ratingCleared: "Rating cleared",
         failed: "Operation failed",
+        settings: "Settings",
+        settingsTitle: "Publishing & uploads",
+        settingsHint:
+            "Not everyone wants publish buttons, so both targets are opt-in here; turning one off also drops its menu entries and shortcut.",
+        settingsCivitai: "Civitai publishing",
+        settingsCivitaiHint: "The Publish / Quick publish menu items and P in the lightbox",
+        settingsPiclist: "PicList upload",
+        settingsPiclistHint:
+            "Send assets straight to your local PicList (enable its upload API under Settings → Advanced)",
+        piclistUrl: "PicList address",
+        piclistKey: "Upload key (remote access only)",
+        piclistPicbed: "Picbed ID (optional)",
+        piclistConfig: "Config name (optional)",
+        piclistTest: "Test connection",
+        piclistTesting: "Contacting PicList…",
+        piclistOk: "PicList is reachable",
+        piclistFail: "Cannot reach PicList",
+        piclistSaved: "Settings saved",
+        upload: "Upload to PicList",
+        uploading: "Uploading {n} file(s)…",
+        uploaded: "Uploaded {n} file(s)",
+        uploadCopied: "Image links copied",
+        uploadDisabled: "Enable PicList upload in Settings first",
+        uploadNoUrl: "PicList returned no links; check the picbed configuration",
         disabledTitle: "Assets are disabled",
         disabled:
             "Start ComfyUI with --enable-assets; otherwise assets have no persistent ID and cannot be rated or tagged.",
@@ -401,7 +449,7 @@ const STRINGS = {
         editorTitle: "Edit asset",
         editorHint:
             "Title and description live in the asset's user metadata, tags sync to ComfyUI's tag system, and publishing to CivitAI reads all three back.",
-        lightboxKeys: "0-5 rate · D delete file · A archive · P publish · E edit",
+        lightboxKeys: "0-5 rate · D delete file · A archive · E edit",
         publishMissing: "Publishing is not loaded (the Civitai module is missing)",
         archived: "Removed from the manager",
     },
@@ -469,6 +517,97 @@ function stop(event) {
     event.preventDefault();
     event.stopPropagation();
 }
+
+// ------------------------------------------------------- publish target settings
+//
+// Which output targets exist at all is a user setting: Civitai is on because it
+// predates the switch, PicList is off until someone configures it. The menu
+// entries, the P / U shortcuts and the batch chip all read this one object.
+
+const PUBLISH_SETTINGS_URL = "/waxa/publish/settings";
+const PICLIST_DEFAULT_URL = "http://127.0.0.1:36677";
+
+async function loadPublishSettings(force = false) {
+    if (state.publishSettings && !force) return state.publishSettings;
+    let settings = null;
+    try {
+        settings = await apiJson(PUBLISH_SETTINGS_URL);
+    } catch {
+        // Absent routes mean an older backend; keep Civitai on, hide PicList.
+        settings = null;
+    }
+    const piclist = settings?.piclist || {};
+    state.publishSettings = {
+        civitai: settings?.civitai?.enabled !== false,
+        piclist: {
+            enabled: Boolean(piclist.enabled),
+            url: piclist.url || PICLIST_DEFAULT_URL,
+            has_key: Boolean(piclist.has_key),
+            key_masked: piclist.key_masked || "",
+            picbed: piclist.picbed || "",
+            config_name: piclist.config_name || "",
+        },
+    };
+    // The Civitai dialog is a separate module and cannot import this one.
+    window.waxaPublishSettings = state.publishSettings;
+    document.dispatchEvent(new CustomEvent("waxa:publish-settings"));
+    return state.publishSettings;
+}
+
+function piclistEnabled() {
+    return Boolean(state.publishSettings?.piclist?.enabled);
+}
+
+function civitaiEnabled() {
+    return state.publishSettings?.civitai !== false;
+}
+
+async function copyToClipboard(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch {
+        window.prompt(T.copy, text);
+        return false;
+    }
+}
+
+/** Upload assets to the local PicList and copy the resulting links. */
+async function uploadToPiclist(assets) {
+    const list = (assets || []).filter(Boolean);
+    if (!list.length) return;
+    if (!piclistEnabled()) {
+        toast("warning", T.upload, T.uploadDisabled);
+        return;
+    }
+    toast("info", T.upload, T.uploading.replace("{n}", String(list.length)));
+    try {
+        const payload = await apiJson("/waxa/publish/piclist/upload", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: list.map((asset) => asset.id) }),
+        });
+        if (!payload?.ok) {
+            toast("error", T.upload, payload?.message || String(payload?.error || ""));
+            return;
+        }
+        const urls = payload.urls || [];
+        const count = payload.uploaded || urls.length;
+        if (!urls.length) {
+            toast("warning", T.upload, T.uploadNoUrl);
+            return;
+        }
+        const copied = await copyToClipboard(urls.join("\n"));
+        toast(
+            "success",
+            T.uploaded.replace("{n}", String(count)),
+            copied && urls.length === 1 ? `${urls[0]} · ${T.uploadCopied}` : urls[0],
+        );
+    } catch (error) {
+        toast("error", T.upload, error.message || String(error));
+    }
+}
+
 
 function fallbackToast(kind, title, description) {
     const box = element("div", "waxa-assets-toast");
@@ -956,6 +1095,167 @@ function editorField(label, control, hint) {
     if (hint) field.append(element("span", "waxa-assets-hint", hint));
     return field;
 }
+
+function switchRow(label, hint, checked, onToggle) {
+    const row = element("label", "waxa-assets-switchrow");
+    const box = element("input");
+    box.type = "checkbox";
+    box.checked = checked;
+    box.addEventListener("change", () => onToggle(box.checked));
+    const text = element("span", "waxa-assets-switchtext");
+    text.append(element("strong", "", label));
+    if (hint) text.append(element("span", "waxa-assets-hint", hint));
+    row.append(box, text);
+    return row;
+}
+
+/**
+ * Which publish targets exist. Both switches write straight through to the
+ * backend, so the menus of any other open tab follow on the next open.
+ */
+async function openSettingsDialog() {
+    await loadPublishSettings(true);
+    const current = state.publishSettings;
+    closeTagDialog();
+
+    const backdrop = element("div", "waxa-assets-backdrop waxa-assets-elevated");
+    const modal = element("div", "waxa-assets-modal waxa-assets-small");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+
+    const header = element("header", "waxa-assets-header");
+    const heading = element("div", "waxa-assets-heading");
+    heading.append(
+        element("span", "waxa-assets-kicker", `Waxa · v${PLUGIN_VERSION}`),
+        element("h2", "", T.settingsTitle),
+        element("p", "waxa-assets-subtitle", T.settingsHint),
+    );
+    const close = element("button", "waxa-assets-close", "×");
+    close.type = "button";
+    close.setAttribute("aria-label", T.close);
+    close.addEventListener("click", closeTagDialog);
+    header.append(heading, close);
+
+    const body = element("div", "waxa-assets-body");
+    const status = element("div", "waxa-assets-status");
+    const footer = element("div", "waxa-assets-footer");
+
+    const patch = async (payload) => {
+        try {
+            const saved = await apiJson(PUBLISH_SETTINGS_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            state.publishSettings = null;
+            await loadPublishSettings(true);
+            void saved;
+            status.dataset.kind = "info";
+            status.textContent = T.piclistSaved;
+        } catch (error) {
+            status.dataset.kind = "error";
+            status.textContent = error.message || String(error);
+        }
+    };
+
+    const piclistBox = element("div", "waxa-assets-settingsgroup");
+    piclistBox.hidden = !current.piclist.enabled;
+
+    const urlInput = element("input", "waxa-assets-input");
+    urlInput.value = current.piclist.url;
+    urlInput.placeholder = PICLIST_DEFAULT_URL;
+    const keyInput = element("input", "waxa-assets-input");
+    keyInput.type = "password";
+    keyInput.value = "";
+    keyInput.placeholder = current.piclist.key_masked || T.piclistKey;
+    const picbedInput = element("input", "waxa-assets-input");
+    picbedInput.value = current.piclist.picbed;
+    picbedInput.placeholder = T.piclistPicbed;
+    const configInput = element("input", "waxa-assets-input");
+    configInput.value = current.piclist.config_name;
+    configInput.placeholder = T.piclistConfig;
+
+    piclistBox.append(
+        editorField(T.piclistUrl, urlInput),
+        editorField(T.piclistKey, keyInput),
+        editorField(T.piclistPicbed, picbedInput),
+        editorField(T.piclistConfig, configInput),
+    );
+
+    const testButton = element("button", "waxa-assets-button", T.piclistTest);
+    testButton.type = "button";
+    testButton.addEventListener("click", async () => {
+        testButton.disabled = true;
+        status.dataset.kind = "info";
+        status.textContent = T.piclistTesting;
+        try {
+            await patch({
+                piclist: {
+                    url: urlInput.value.trim(),
+                    key: keyInput.value.trim(),
+                    picbed: picbedInput.value.trim(),
+                    config_name: configInput.value.trim(),
+                },
+            });
+            keyInput.value = "";
+            const result = await apiJson("/waxa/publish/piclist/heartbeat", {
+                method: "POST",
+            });
+            status.dataset.kind = result?.ok ? "success" : "error";
+            status.textContent = result?.ok
+                ? `${T.piclistOk} · ${result.url || urlInput.value}`
+                : `${T.piclistFail} · ${result?.message || ""}`;
+        } catch (error) {
+            status.dataset.kind = "error";
+            status.textContent = error.message || String(error);
+        } finally {
+            testButton.disabled = false;
+        }
+    });
+
+    body.append(
+        switchRow(
+            T.settingsCivitai,
+            T.settingsCivitaiHint,
+            civitaiEnabled(),
+            (checked) => void patch({ civitai: { enabled: checked } }),
+        ),
+        switchRow(
+            T.settingsPiclist,
+            T.settingsPiclistHint,
+            current.piclist.enabled,
+            (checked) => {
+                piclistBox.hidden = !checked;
+                void patch({ piclist: { enabled: checked } });
+            },
+        ),
+        piclistBox,
+    );
+
+    const save = element("button", "waxa-assets-button", T.save);
+    save.type = "button";
+    save.addEventListener("click", async () => {
+        await patch({
+            piclist: {
+                url: urlInput.value.trim(),
+                key: keyInput.value.trim(),
+                picbed: picbedInput.value.trim(),
+                config_name: configInput.value.trim(),
+            },
+        });
+        keyInput.value = "";
+    });
+    footer.append(testButton, save);
+
+    modal.append(header, body, status, footer);
+    backdrop.append(modal);
+    backdrop.addEventListener("click", (event) => {
+        if (event.target === backdrop) closeTagDialog();
+    });
+    document.body.append(backdrop);
+    state.tagDialog = { backdrop };
+}
+
 
 /**
  * Title / description / tags in one dialog. The two text fields live in the
@@ -1886,11 +2186,14 @@ function openLightbox(current, index) {
     close.type = "button";
     close.setAttribute("aria-label", T.close);
     const foot = element("div", "waxa-assets-lightbox-bar");
+    const keys = [T.lightboxKeys];
+    if (civitaiEnabled()) keys.push("P " + T.menuPublish);
+    if (piclistEnabled()) keys.push("U " + T.upload);
     foot.append(
         title,
         counter,
         original,
-        element("span", "waxa-assets-lightbox-keys", T.lightboxKeys),
+        element("span", "waxa-assets-lightbox-keys", keys.join(" · ")),
     );
 
     let token = 0;
@@ -2018,6 +2321,7 @@ function openLightbox(current, index) {
         if (key === "p") {
             event.preventDefault();
             event.stopImmediatePropagation();
+            if (!civitaiEnabled()) return;
             const civitai = window.waxaCivitai;
             if (!civitai) {
                 toast("warning", T.menuPublish, T.publishMissing);
@@ -2030,6 +2334,12 @@ function openLightbox(current, index) {
                 closeLightbox();
                 civitai.open(publishDescriptor(full));
             })();
+            return;
+        }
+        if (key === "u") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            void uploadToPiclist([active]);
         }
     };
     document.addEventListener("keydown", onKey, true);
@@ -2222,11 +2532,15 @@ function openCardMenu(event, current, index, tile) {
     const publishable =
         asset.kind === "image" &&
         ["output", "input", "temp"].includes(asset.source);
-    if (civitai && publishable) {
+    if (civitai && publishable && civitaiEnabled()) {
         separator();
         const descriptor = publishDescriptor(asset);
         add(T.menuPublish, () => civitai.open(descriptor));
         add(T.menuQuickPublish, () => civitai.quick(descriptor));
+    }
+    if (piclistEnabled()) {
+        separator();
+        add(T.upload, () => void uploadToPiclist([asset]));
     }
     separator();
     add(T.copy, () => void copyName(asset));
@@ -2426,11 +2740,13 @@ async function openResults(options = {}) {
     // asks for the view, so a stale `false` does not lock the feature out.
     if (state.assetsEnabled === false) state.assetsEnabled = null;
     if (!state.assetsEnabled && !(await checkAssets())) {
-        if (standalone) showAssetsUnavailable();
-        else warnDisabled();
+        if (standalone) showAssetsUnavailable();        else warnDisabled();
         return;
     }
     closeResults();
+
+    // Menus and shortcuts depend on which publish targets the user enabled.
+    await loadPublishSettings();
 
     const backdrop = element("div", "waxa-assets-backdrop");
     const modal = element("div", "waxa-assets-modal");
@@ -2456,6 +2772,12 @@ async function openResults(options = {}) {
     close.setAttribute("aria-label", T.close);
     close.addEventListener("click", closeResults);
     const headerActions = element("div", "waxa-assets-header-actions");
+    const settingsButton = element("button", "waxa-assets-close", "⚙");
+    settingsButton.type = "button";
+    settingsButton.title = T.settings;
+    settingsButton.setAttribute("aria-label", T.settings);
+    settingsButton.addEventListener("click", () => void openSettingsDialog());
+    headerActions.append(settingsButton);
     if (standalone) {
         // On its own page there is nothing to close back to.
         if (!STANDALONE) headerActions.append(close);
@@ -2792,6 +3114,16 @@ async function openResults(options = {}) {
             submitTags();
         }
     });
+    const batchUpload = element("button", "waxa-assets-chip", T.upload);
+    batchUpload.type = "button";
+    // Only offered when the target is configured; the rest of the bar stays put.
+    batchUpload.hidden = !piclistEnabled();
+    batchUpload.addEventListener("click", () => {
+        const picked = current.items.filter((asset) =>
+            current.selected.has(asset.id),
+        );
+        void uploadToPiclist(picked);
+    });
     const batchRemove = element("button", "waxa-assets-chip", T.batchRemove);
     batchRemove.type = "button";
     batchRemove.addEventListener("click", () => void batchDelete(current, false));
@@ -2816,6 +3148,7 @@ async function openResults(options = {}) {
         batchCount,
         batchRating,
         batchTagGroup,
+        batchUpload,
         batchRemove,
         batchDeleteButton,
         batchClear,

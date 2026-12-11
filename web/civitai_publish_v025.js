@@ -343,6 +343,23 @@ const state = {
 const injectedMenus = new WeakMap();
 let menuHooksInstalled = false;
 
+// Civitai is one of several output targets now, and the manager's settings
+// dialog can turn it off. Everything below (native menu items, the asset
+// window's items, P in the lightbox) reads this one flag.
+let civitaiEnabled = true;
+
+async function refreshCivitaiEnabled() {
+    try {
+        const settings = await requestJson("/waxa/publish/settings", {
+            timeoutMs: 4000,
+        });
+        civitaiEnabled = settings?.civitai?.enabled !== false;
+    } catch {
+        // No such route on an older backend: keep the old behaviour.
+        civitaiEnabled = true;
+    }
+}
+
 function findAssetRow(target) {
     if (!(target instanceof Element)) return null;
 
@@ -551,6 +568,7 @@ function injectIntoOpenMenu() {
 }
 
 function scheduleInjection() {
+    if (!civitaiEnabled) return;
     if (state.scheduled) return;
     state.scheduled = true;
     requestAnimationFrame(() => {
@@ -628,6 +646,7 @@ function hasConfiguredKey(settings) {
 // One-click publish with the saved defaults. Deliberately does not open the
 // dialog: the toast reports the outcome and the full result goes to console.
 async function quickPublish(asset) {
+    if (!civitaiEnabled) return;
     let settings;
     try {
         settings = await requestJson(`${API_BASE}/settings`, { timeoutMs: 5000 });
@@ -741,6 +760,7 @@ function debounce(fn, wait) {
 }
 
 async function openPublishDialog(asset) {
+    if (!civitaiEnabled) return;
     closeDialog();
 
     try {
@@ -1266,6 +1286,12 @@ if (app) {
             stylesheet.rel = "stylesheet";
             stylesheet.href = new URL("./civitai_v025.css", import.meta.url).href;
             document.head.append(stylesheet);
+            await refreshCivitaiEnabled();
+            // The manager's settings dialog flips the flag mid-session.
+            document.addEventListener(
+                "waxa:publish-settings",
+                () => void refreshCivitaiEnabled(),
+            );
             installMenuHooks();
         },
     });

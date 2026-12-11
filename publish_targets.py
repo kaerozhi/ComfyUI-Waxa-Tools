@@ -1,0 +1,357 @@
+"""Optional publish targets: Civitai on/off and uploads to a local PicList.
+
+Not everybody wants publish buttons in an asset browser, so both targets are
+gated by a settings file the UI can flip:
+
+    user/default/comfyui-waxa-tools/publish_targets.json
+
+PicList (and PicGo before it) ships an HTTP upload API on ``127.0.0.1:36677``.
+The browser cannot call it directly: it is a different origin and the service
+sends no CORS headers. Everything here therefore runs server side -- the page
+sends asset ids, Python resolves them to real paths and posts the list to
+PicList, which uploads the files it already has on disk.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sqlite3
+from typing import Any
+from urllib.parse import urlparse
+
+import aiohttp
+from aiohttp import web
+
+DEFAULT_PICLIST_URL = "http://127.0.0.1:36677"
+SETTINGS_FILENAME = "publish_targets.json"
+_ROUTES_REGISTERED = False
+
+
+# ------------------------------------------------------------------- settings
+
+
+def _settings_dir() -> str:
+    import folder_paths
+
+    return os.path.join(
+        folder_paths.get_user_directory(), "default", "comfyui-waxa-tools"
+    )
+
+
+def _settings_path() -> str:
+    return os.path.join(_settings_dir(), SETTINGS_FILENAME)
+
+
+def _default_settings() -> dict[str, Any]:
+    return {
+        # Civitai stays on: it existed before this switch did, and hiding it from
+        # existing users would look like a regression.
+        "civitai": {"enabled": True},
+        "piclist": {
+            "enabled": False,
+            "url": DEFAULT_PICLIST_URL,
+            "key": "",
+            "picbed": "",
+            "config_name": "",
+        },
+    }
+
+
+def _read_settings() -> dict[str, Any]:
+    settings = _default_settings()
+    try:
+        with open(_settings_path(), "r", encoding="utf-8") as handle:
+            saved = json.load(handle)
+    except FileNotFoundError:
+        return settings
+    except (OSError, ValueError) as error:
+        print(f"[waxa-tools] could not read publish settings: {error}")
+        return settings
+    if not isinstance(saved, dict):
+        return settings
+    for section in ("civitai", "piclist"):
+        value = saved.get(section)
+        if isinstance(value, dict):
+            settings[section].update(value)
+    return settings
+
+
+def _write_settings(settings: dict[str, Any]) -> None:
+    directory = _settings_dir()
+    os.makedirs(directory, exist_ok=True)
+    target = _settings_path()
+    temporary = target + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(settings, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    os.replace(temporary, target)
+
+
+def _mask_key(key: str) -> str:
+    key = (key or "").strip()
+    if not key:
+        return ""
+    if len(key) <= 8:
+        return "•" * len(key)
+    return f"{key[:4]}{'•' * 8}{key[-4:]}"
+
+
+def _public_settings(settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    settings = settings or _read_settings()
+    piclist = dict(settings.get("piclist") or {})
+    key = str(piclist.get("key") or "")
+    piclist["key"] = ""
+    piclist["key_masked"] = _mask_key(key)
+    piclist["has_key"] = bool(key)
+    return {
+        "civitai": {"enabled": bool((settings.get("civitai") or {}).get("enabled", True))},
+        "piclist": piclist,
+    }
+
+
+def _normalize_url(value: str) -> str:
+    url = (value or "").strip().rstrip("/")
+    if not url:
+        return DEFAULT_PICLIST_URL
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("PicList 地址必须以 http:// 或 https:// 开头。")
+    return url
+
+
+# -------------------------------------------------------------- asset to path
+
+
+def _asset_paths(ids: list[str]) -> tuple[list[str], list[str]]:
+    """Map asset ids to files that exist on disk, plus the ones that do not."""
+
+    try:  # inside ComfyUI this module is imported as part of the package
+        from .assets_query import _assets_db_path
+    except ImportError:  # standalone import (tests, scripts)
+        from assets_query import _assets_db_path
+
+    db_path = _assets_db_path()
+    if not os.path.exists(db_path):
+        return [], list(ids)
+
+    con = sqlite3.connect(
+        f"file:{db_path}?mode=ro", uri=True, timeout=15, check_same_thread=False
+    )
+    try:
+        found: dict[str, str] = {}
+        for asset_id in ids:
+            row = con.execute(
+                "select ac.path from assets a "
+                "join asset_contents ac on ac.id = a.content_id where a.id = ?",
+                (asset_id,),
+            ).fetchone()
+            if row and row[0]:
+                found[asset_id] = str(row[0])
+    finally:
+        con.close()
+
+    paths: list[str] = []
+    missing: list[str] = []
+    for asset_id in ids:
+        path = found.get(asset_id, "")
+        # PicList uploads files by path, so anything already gone from disk is a
+        # hard failure for that id rather than something to retry.
+        if path and os.path.isfile(path):
+            paths.append(path)
+        else:
+            missing.append(asset_id)
+    return paths, missing
+
+
+# --------------------------------------------------------------------- PicList
+
+
+def _piclist_params(piclist: dict[str, Any]) -> dict[str, str]:
+    params: dict[str, str] = {}
+    key = str(piclist.get("key") or "").strip()
+    if key:
+        params["key"] = key
+    picbed = str(piclist.get("picbed") or "").strip()
+    if picbed:
+        params["picbed"] = picbed
+    config_name = str(piclist.get("config_name") or "").strip()
+    if config_name:
+        params["configName"] = config_name
+    return params
+
+
+async def _piclist_request(
+    base: str,
+    method: str,
+    path: str,
+    *,
+    params: dict[str, str],
+    payload: dict[str, Any] | None = None,
+    timeout: float = 20.0,
+) -> tuple[bool, Any]:
+    """Call PicList's local API and normalise its two shapes of failure.
+
+    The service reports errors inside a 200 body (``{"success": false}``), so the
+    status code alone never tells us whether the upload happened.
+    """
+
+    url = f"{base}{path}"
+    try:
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=timeout)
+        ) as session:
+            async with session.request(
+                method, url, params=params or None, json=payload
+            ) as response:
+                text = await response.text()
+                try:
+                    body = json.loads(text) if text else {}
+                except ValueError:
+                    return False, (
+                        f"PicList 返回了非 JSON 内容（HTTP {response.status}）："
+                        f"{text[:200]}"
+                    )
+                if not isinstance(body, dict):
+                    return False, "PicList 返回了意外的内容。"
+                if not body.get("success"):
+                    message = body.get("message") or body.get("error")
+                    return False, str(message or f"PicList 返回失败（HTTP {response.status}）")
+                return True, body
+    except aiohttp.ClientConnectorError as error:
+        return False, (
+            f"连不上 PicList（{base}）：请确认 PicList 正在运行，并在"
+            f"设置 → 高级设置里开启了上传 API。原始错误：{error}"
+        )
+    except asyncio.TimeoutError:
+        return False, f"PicList 在 {timeout:.0f} 秒内没有响应（{base}）。"
+    except aiohttp.ClientError as error:
+        return False, f"请求 PicList 失败：{error}"
+
+
+# ---------------------------------------------------------------------- routes
+
+
+async def settings_get(_request: web.Request) -> web.Response:
+    return web.json_response(_public_settings(), headers={"Cache-Control": "no-store"})
+
+
+async def settings_post(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except (ValueError, TypeError, aiohttp.ContentTypeError):
+        return web.json_response({"error": "bad_request"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "bad_request"}, status=400)
+
+    settings = _read_settings()
+
+    civitai = body.get("civitai")
+    if isinstance(civitai, dict) and "enabled" in civitai:
+        settings["civitai"]["enabled"] = bool(civitai["enabled"])
+
+    piclist = body.get("piclist")
+    if isinstance(piclist, dict):
+        current = settings["piclist"]
+        if "enabled" in piclist:
+            current["enabled"] = bool(piclist["enabled"])
+        if isinstance(piclist.get("url"), str):
+            try:
+                current["url"] = _normalize_url(piclist["url"])
+            except ValueError as error:
+                return web.json_response({"error": str(error)}, status=400)
+        if piclist.get("clear_key") is True:
+            current["key"] = ""
+        elif isinstance(piclist.get("key"), str) and piclist["key"].strip():
+            current["key"] = piclist["key"].strip()
+        for field in ("picbed", "config_name"):
+            if isinstance(piclist.get(field), str):
+                current[field] = piclist[field].strip()
+
+    _write_settings(settings)
+    return web.json_response(_public_settings(settings), headers={"Cache-Control": "no-store"})
+
+
+async def piclist_heartbeat(_request: web.Request) -> web.Response:
+    piclist = _read_settings()["piclist"]
+    base = _normalize_url(str(piclist.get("url") or DEFAULT_PICLIST_URL))
+    ok, result = await _piclist_request(
+        base, "GET", "/heartbeat", params=_piclist_params(piclist), timeout=8
+    )
+    if not ok:
+        return web.json_response({"ok": False, "message": result}, status=200)
+    return web.json_response(
+        {"ok": True, "result": result.get("result"), "url": base},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def piclist_upload(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except (ValueError, TypeError, aiohttp.ContentTypeError):
+        return web.json_response({"error": "bad_request"}, status=400)
+    raw_ids = (body or {}).get("ids") if isinstance(body, dict) else None
+    if isinstance(raw_ids, str):
+        raw_ids = [raw_ids]
+    ids = [str(value) for value in (raw_ids or []) if str(value).strip()]
+    if not ids:
+        return web.json_response({"error": "ids_required"}, status=400)
+    ids = ids[:20]
+
+    settings = _read_settings()
+    piclist = settings["piclist"]
+    if not piclist.get("enabled"):
+        return web.json_response({"error": "disabled"}, status=403)
+
+    paths, missing = await asyncio.to_thread(_asset_paths, ids)
+    if not paths:
+        return web.json_response(
+            {"ok": False, "error": "asset_not_found", "failed": missing}, status=404
+        )
+
+    base = _normalize_url(str(piclist.get("url") or DEFAULT_PICLIST_URL))
+    # Uploading several full-size images takes longer than a metadata call.
+    ok, result = await _piclist_request(
+        base,
+        "POST",
+        "/upload",
+        params=_piclist_params(piclist),
+        payload={"list": paths},
+        timeout=max(30.0, 15.0 * len(paths)),
+    )
+    if not ok:
+        return web.json_response({"ok": False, "message": result}, status=200)
+
+    urls = [str(url) for url in (result.get("result") or []) if str(url).strip()]
+    return web.json_response(
+        {"ok": True, "urls": urls, "uploaded": len(paths), "failed": missing},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def register_routes() -> None:
+    global _ROUTES_REGISTERED
+    if _ROUTES_REGISTERED or os.environ.get("WAXA_DISABLE_ROUTES") == "1":
+        return
+    try:
+        from server import PromptServer
+    except Exception as error:  # noqa: BLE001 - only reached outside ComfyUI
+        print(f"[waxa-tools] publish routes not registered: {error}")
+        return
+    instance = getattr(PromptServer, "instance", None)
+    routes = getattr(instance, "routes", None) if instance is not None else None
+    if routes is None:
+        return
+    routes.get("/waxa/publish/settings")(settings_get)
+    routes.post("/waxa/publish/settings")(settings_post)
+    routes.post("/waxa/publish/piclist/heartbeat")(piclist_heartbeat)
+    routes.post("/waxa/publish/piclist/upload")(piclist_upload)
+    _ROUTES_REGISTERED = True
+
+
+try:  # importing the module is what registers the routes
+    register_routes()
+except Exception as error:  # noqa: BLE001 - never take the pack down for this
+    print(f"[waxa-tools] publish routes unavailable: {error}")

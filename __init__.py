@@ -38,6 +38,13 @@ try:
 except Exception as error:  # noqa: BLE001 - pack-level guard
     print(f"[waxa-tools] Asset query routes unavailable: {error}")
 
+# Which publish targets exist (Civitai, PicList) is a user setting; the routes
+# only store that setting and proxy uploads to the local PicList server.
+try:
+    from . import publish_targets  # noqa: F401  (import registers the HTTP routes)
+except Exception as error:  # noqa: BLE001 - pack-level guard
+    print(f"[waxa-tools] Publish target routes unavailable: {error}")
+
 # Output organisation is optional: it only runs when the user enables it, but a
 # broken module must not take the asset browser down with it.
 try:
