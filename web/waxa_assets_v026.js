@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.4.3";
+const PLUGIN_VERSION = "0.4.4";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -41,6 +41,7 @@ const DESCRIPTION_META = "waxa_description";
 // Nine cells is the ceiling: beyond that a feed thumbnail is unreadable, and
 // 3x3 is the shape people already know from WeChat.
 const MONTAGE_MAX = 9;
+const MONTAGE_MAX_EDGE = 8192;
 const UUID_RE =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -263,7 +264,7 @@ const STRINGS = {
         batchDeleteConfirm:
             "删除选中的 {n} 个资产及其磁盘文件？文件会被永久删除，无法撤销。",
         batchClear: "取消选择",
-        quickEdit: "快速编辑",
+        quickEdit: "编辑…",
         stitchVideo: "拼接成片",
         comingSoon: "即将上线",
         montage: "拼接成一张图",
@@ -275,6 +276,10 @@ const STRINGS = {
         montageCols: "指定列数",
         montageCount: "行数 / 列数",
         montageCountHint: "自动：每行铺满宽度，最宽的那张独占一行。",
+        montageEdge: "输出长边（像素）",
+        montageEdgeHint: "留空按原图尺寸；填了会整体等比缩放。",
+        montageEdgeAuto: "自动",
+        montageBorder: "外边框（像素）",
         montageGap: "间隙（像素）",
         montageBackground: "背景色",
         montageTransparent: "透明背景（PNG）",
@@ -526,7 +531,7 @@ const STRINGS = {
         batchDeleteConfirm:
             "Delete {n} assets and their files? The files are gone for good.",
         batchClear: "Clear selection",
-        quickEdit: "Quick edit",
+        quickEdit: "Edit…",
         stitchVideo: "Join videos",
         comingSoon: "coming soon",
         montage: "Stitch into one image",
@@ -538,6 +543,10 @@ const STRINGS = {
         montageCols: "Fixed columns",
         montageCount: "Rows / columns",
         montageCountHint: "Auto fills every row; the widest frame gets its own.",
+        montageEdge: "Long edge (px)",
+        montageEdgeHint: "Blank keeps the source size; otherwise the sheet scales to fit.",
+        montageEdgeAuto: "Auto",
+        montageBorder: "Outer border (px)",
         montageGap: "Gap (px)",
         montageBackground: "Background",
         montageTransparent: "Transparent background (PNG)",
@@ -1214,6 +1223,13 @@ function editorField(label, control, hint) {
     return field;
 }
 
+/** A right-aligned button row. Nodes go in as children, never as text. */
+function actionsRow(...buttons) {
+    const row = element("div", "waxa-assets-settingsactions");
+    row.append(...buttons.filter(Boolean));
+    return row;
+}
+
 function switchRow(label, hint, checked, onToggle) {
     const row = element("label", "waxa-assets-switchrow");
     const box = element("input");
@@ -1477,7 +1493,7 @@ async function openSettingsDialog() {
     generalPanel.append(
         element("h3", "waxa-assets-sectionhead", T.hiddenTitle),
         pickerBox,
-        element("div", "waxa-assets-settingsactions", saveHidden),
+        actionsRow(saveHidden),
     );
     void browseFolder(browsePath);
 
@@ -1559,7 +1575,7 @@ async function openSettingsDialog() {
         () => [
             editorField(T.civitaiKey, civitaiKey),
             civitaiHint,
-            element("div", "waxa-assets-settingsactions", civitaiTest),
+            actionsRow(civitaiTest),
         ],
     );
 
@@ -1634,7 +1650,7 @@ async function openSettingsDialog() {
             editorField(T.piclistKey, keyInput),
             editorField(T.piclistPicbed, picbedInput),
             editorField(T.piclistConfig, configInput),
-            element("div", "waxa-assets-settingsactions", piclistTest, piclistSave),
+            actionsRow(piclistTest, piclistSave),
         ],
     );
 
@@ -3756,14 +3772,16 @@ async function openResults(options = {}) {
     const menusOpen = () => dropdowns.some((dropdown) => !dropdown.menu.hidden);
     batchBar.append(
         batchCount,
+        // Select all and clear selection are one control pair; keep them adjacent
+        // so the inverse of what you just did is always next to it.
         batchSelectAll,
+        batchClear,
         batchRating,
         batchTagGroup,
         quick.wrap,
         publish.wrap,
         batchRemove,
         batchDeleteButton,
-        batchClear,
     );
 
     modal.append(header, toolbar, batchBar, status, browse, footer);
@@ -4442,6 +4460,22 @@ async function openMontageDialog(current) {
     gapInput.max = "200";
     gapInput.value = "0";
 
+    // Long edge rather than a pixel budget: the sheet's shape depends on the
+    // layout, so "6 MP" would leave people guessing what they actually get.
+    const edgeInput = element("input", "waxa-assets-input waxa-assets-ageinput");
+    edgeInput.type = "number";
+    edgeInput.min = "512";
+    edgeInput.max = String(MONTAGE_MAX_EDGE);
+    edgeInput.step = "64";
+    edgeInput.value = "";
+    edgeInput.placeholder = T.montageEdgeAuto;
+
+    const borderInput = element("input", "waxa-assets-input waxa-assets-ageinput");
+    borderInput.type = "number";
+    borderInput.min = "0";
+    borderInput.max = "400";
+    borderInput.value = "0";
+
     const colorInput = element("input", "waxa-assets-input");
     colorInput.type = "color";
     colorInput.value = "#ffffff";
@@ -4476,6 +4510,8 @@ async function openMontageDialog(current) {
     body.append(
         editorField(T.montageLayout, modeSelect),
         editorField(T.montageCount, countInput, T.montageCountHint),
+        editorField(T.montageEdge, edgeInput, T.montageEdgeHint),
+        editorField(T.montageBorder, borderInput),
         editorField(T.montageGap, gapInput),
         editorField(T.montageBackground, colorInput),
         transparentBox,
@@ -4519,6 +4555,8 @@ async function openMontageDialog(current) {
                         cols: mode === "cols" ? count : 0,
                     },
                     gap: Math.max(0, Number(gapInput.value) || 0),
+                    border: Math.max(0, Number(borderInput.value) || 0),
+                    long_edge: Math.max(0, Number(edgeInput.value) || 0),
                     background: colorInput.value || "#ffffff",
                     transparent,
                     fit,

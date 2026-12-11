@@ -34,6 +34,7 @@ _ROUTES_REGISTERED = False
 
 MAX_IMAGES = 9
 BASE_WIDTH = 2000  # sheet width before the height/pixel budget kicks in
+MAX_LONG_EDGE = 8192  # ceiling for the requested long edge
 MAX_HEIGHT = 5200
 MAX_CANVAS_PIXELS = 64_000_000  # ~256 MB as RGB
 TARGET_ASPECT = 0.85  # width/height we aim for; feeds like 4:5 more than 16:9
@@ -227,6 +228,86 @@ def _text_color(fill: tuple[int, ...]) -> tuple[int, ...]:
     return (32, 32, 32) if luma > 140 else (245, 245, 245)
 
 
+def _geometry(
+    aspects: list[float],
+    *,
+    mode: str,
+    rows: int,
+    cols: int,
+    fit: str,
+    gap: int,
+    titles: bool,
+    main_title: str,
+    width: float,
+) -> dict[str, Any]:
+    """Every length a sheet of this width needs. Everything scales with width."""
+    shape = _plan(aspects, mode, rows, cols, width, gap)
+
+    # "contain" keeps every frame's own proportions, so a slot always matches
+    # its image exactly and nothing is cropped. "cover" first gives each row one
+    # shared shape, which makes a mixed row read as a band and crops the excess.
+    slot_aspects = list(aspects)
+    if fit == "cover":
+        slot_aspects = []
+        cursor = 0
+        for size in shape:
+            mean = sum(aspects[cursor : cursor + size]) / size
+            slot_aspects.extend([mean] * size)
+            cursor += size
+    heights, _ = _measure(shape, slot_aspects, width, gap)
+
+    title_font_size = max(14, min(40, int(width * 0.02))) if titles else 0
+    caption_h = int(title_font_size * 1.7) if titles else 0
+    main_font_size = max(20, min(64, int(width * 0.03))) if main_title else 0
+    main_h = int(main_font_size * 1.9) if main_title else 0
+    total_w = width + gap * 2
+    total_h = (
+        gap * 2
+        + main_h
+        + sum(heights)
+        + caption_h * len(heights)
+        + gap * (len(heights) - 1)
+    )
+
+    # Budget: shrink the whole sheet uniformly rather than refuse the job.
+    shrink = 1.0
+    if total_h > MAX_HEIGHT:
+        shrink = MAX_HEIGHT / total_h
+    if total_w * total_h * shrink * shrink > MAX_CANVAS_PIXELS:
+        shrink = min(shrink, math.sqrt(MAX_CANVAS_PIXELS / (total_w * total_h)))
+    note = ""
+    if shrink < 1.0:
+        width *= shrink
+        heights = [height * shrink for height in heights]
+        title_font_size = max(10, int(title_font_size * shrink)) if titles else 0
+        main_font_size = max(12, int(main_font_size * shrink)) if main_title else 0
+        caption_h = int(title_font_size * 1.7) if titles else 0
+        main_h = int(main_font_size * 1.9) if main_title else 0
+        total_w = width + gap * 2
+        total_h = (
+            gap * 2
+            + main_h
+            + sum(heights)
+            + caption_h * len(heights)
+            + gap * (len(heights) - 1)
+        )
+        note = "已按画布上限等比缩小。"
+
+    return {
+        "shape": shape,
+        "slot_aspects": slot_aspects,
+        "heights": heights,
+        "title_font_size": title_font_size,
+        "main_font_size": main_font_size,
+        "caption_h": caption_h,
+        "main_h": main_h,
+        "content_w": max(1, int(round(width))),
+        "total_w": total_w,
+        "total_h": total_h,
+        "note": note,
+    }
+
+
 def build_montage(
     items: list[dict[str, Any]],
     *,
@@ -234,6 +315,8 @@ def build_montage(
     rows: int = 0,
     cols: int = 0,
     gap: int = 0,
+    border: int = 0,
+    long_edge: int = 0,
     background: str = "#ffffff",
     transparent: bool = False,
     fit: str = "contain",
@@ -257,90 +340,83 @@ def build_montage(
         raise ValueError("没有可用的图片。")
 
     gap = max(0, int(gap))
+    border = max(0, int(border))
+    long_edge = max(0, min(MAX_LONG_EDGE, int(long_edge)))
     # A sheet wider than the sources only invents soft pixels; allow a modest
     # upscale so a 3-cell row still reads, and never go past the base width.
     widest = max(img.width for img, _ in opened)
     width = float(min(BASE_WIDTH, max(1200, int(widest * 1.5))))
     aspects = [img.width / max(1, img.height) for img, _ in opened]
-    shape = _plan(aspects, mode, rows, cols, width, gap)
 
-    # "contain" keeps every frame's own proportions, so a slot always matches
-    # its image exactly and nothing is cropped. "cover" first gives each row one
-    # shared shape, which makes a mixed row read as a band and crops the excess.
-    slot_aspects = list(aspects)
-    if fit == "cover":
-        slot_aspects = []
-        cursor = 0
-        for size in shape:
-            mean = sum(aspects[cursor : cursor + size]) / size
-            slot_aspects.extend([mean] * size)
-            cursor += size
-    heights, _ = _measure(shape, slot_aspects, width, gap)
+    def geometry(at: float, gap_px: int) -> dict[str, Any]:
+        return _geometry(
+            aspects,
+            mode=mode,
+            rows=rows,
+            cols=cols,
+            fit=fit,
+            gap=gap_px,
+            titles=titles,
+            main_title=main_title,
+            width=at,
+        )
 
-    title_font_size = max(14, min(40, int(width * 0.02))) if titles else 0
-    caption_h = int(title_font_size * 1.7) if titles else 0
-    main_font_size = max(20, min(64, int(width * 0.03))) if main_title else 0
-    main_h = int(main_font_size * 1.9) if main_title else 0
+    geo = geometry(width, gap)
+    if long_edge:
+        # The long edge is what people actually watch: a pixel budget leaves you
+        # guessing whether 6 MP means 3000x2000 or 2000x3000. Width carries every
+        # other length, so solving for it once lands on the target.
+        natural = max(geo["total_w"], geo["total_h"])
+        if abs(long_edge - natural) > natural * 0.02:
+            geo = geometry(width * (long_edge / natural), gap)
+    if geo["note"]:
+        notes.append(geo["note"])
 
-    total_w = width + gap * 2
-    total_h = (
-        gap * 2
-        + main_h
-        + sum(heights)
-        + caption_h * len(heights)
-        + gap * (len(heights) - 1)
-    )
+    shape = geo["shape"]
+    slot_aspects = geo["slot_aspects"]
+    title_font_size = geo["title_font_size"]
+    main_font_size = geo["main_font_size"]
+    caption_h = geo["caption_h"]
+    main_h = geo["main_h"]
+    content_w = geo["content_w"]
+    row_heights = [max(1, int(round(height))) for height in geo["heights"]]
 
-    # Budget: shrink the whole sheet uniformly rather than refuse the job.
-    shrink = 1.0
-    if total_h > MAX_HEIGHT:
-        shrink = MAX_HEIGHT / total_h
-    if total_w * total_h * shrink * shrink > MAX_CANVAS_PIXELS:
-        shrink = min(shrink, math.sqrt(MAX_CANVAS_PIXELS / (total_w * total_h)))
-    if shrink < 1.0:
-        width *= shrink
-        heights = [height * shrink for height in heights]
-        caption_h = int(caption_h * shrink)
-        main_h = int(main_h * shrink)
-        title_font_size = max(10, int(title_font_size * shrink)) if titles else 0
-        main_font_size = max(12, int(main_font_size * shrink)) if main_title else 0
-        caption_h = int(title_font_size * 1.7) if titles else 0
-        notes.append("已按画布上限等比缩小。")
-
-    title_font = _font(title_font_size) if titles else None
-    main_font = _font(main_font_size) if main_title else None
-
-    content_w = max(1, int(round(width)))
-    row_heights = [max(1, int(round(height))) for height in heights]
-    total_w = content_w + gap * 2
-    total_h = (
+    # The border is drawn outside the finished sheet, so it stays exactly as many
+    # pixels as asked for no matter how the layout inside was scaled.
+    canvas_w = max(1, content_w + gap * 2 + border * 2)
+    canvas_h = max(
+        1,
         gap * 2
         + main_h
         + sum(row_heights)
         + caption_h * len(row_heights)
         + gap * (len(row_heights) - 1)
+        + border * 2,
     )
+
+    title_font = _font(title_font_size) if titles else None
+    main_font = _font(main_font_size) if main_title else None
 
     fill, mode_name = _parse_background(background, transparent)
     ink = _text_color(fill) if mode_name == "RGB" else (32, 32, 32)
-    sheet = Image.new(mode_name, (max(1, total_w), max(1, total_h)), fill)
+    sheet = Image.new(mode_name, (canvas_w, canvas_h), fill)
     draw = ImageDraw.Draw(sheet)
 
     if main_title and main_font is not None:
-        text = _elide(draw, main_title, main_font, total_w - gap * 2)
+        text = _elide(draw, main_title, main_font, content_w)
         text_w = draw.textlength(text, font=main_font)
         draw.text(
-            ((total_w - text_w) / 2, gap + (main_h - main_font_size) / 2),
+            (border + gap + (content_w - text_w) / 2, border + gap + (main_h - main_font_size) / 2),
             text,
             font=main_font,
             fill=ink,
         )
 
-    right_edge = gap + content_w
+    right_edge = border + gap + content_w
     cursor = 0
-    y = gap + main_h
+    y = border + gap + main_h
     for size, row_h in zip(shape, row_heights):
-        x = gap
+        x = border + gap
         for position in range(size):
             index = cursor + position
             img, title = opened[index]
@@ -504,6 +580,8 @@ async def compose(request: web.Request) -> web.Response:
             rows=int(layout.get("rows") or 0),
             cols=int(layout.get("cols") or 0),
             gap=int(payload.get("gap") or 0),
+            border=int(payload.get("border") or 0),
+            long_edge=int(payload.get("long_edge") or 0),
             background=str(payload.get("background") or "#ffffff"),
             transparent=bool(payload.get("transparent")),
             fit="cover" if payload.get("fit") == "cover" else "contain",
