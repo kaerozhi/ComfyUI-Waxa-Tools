@@ -226,6 +226,27 @@
     gap: 6px;
 }
 
+/* Scrolled down: the title block is worth nothing and the toolbar carries every
+   control, so the header folds to nothing. Scrolling back up restores it. */
+.waxa-assets-header {
+    max-height: 180px;
+    transition:
+        max-height 0.18s ease,
+        padding 0.18s ease,
+        opacity 0.14s ease,
+        border-color 0.18s ease;
+}
+
+.waxa-assets-modal.is-head-hidden .waxa-assets-header {
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-bottom-color: transparent;
+    opacity: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
 /* ---------- body ---------- */
 
 .waxa-assets-body {
@@ -2164,4 +2185,240 @@
     overflow: auto;
     font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
     font-size: 11px;
+}
+
+/* ---------- touch ---------- */
+
+/* Without hover there is no way to reveal the checkbox, so it stands on its own
+   and grows to a thumb-sized target. */
+@media (hover: none) {
+    .waxa-assets-check {
+        width: 28px;
+        height: 28px;
+        opacity: 1;
+        font-size: 14px;
+    }
+
+    .waxa-assets-tile-media {
+        cursor: default;
+    }
+}
+
+/* ---------- phone ---------- */
+
+/* A phone gets the dialog full screen: no 16px gutter, no rounded corner, no
+   capped height. Everything that was "shrink until it fits" becomes "stack". */
+@media (max-width: 560px) {
+    .waxa-assets-backdrop {
+        align-items: stretch;
+        padding: 0;
+    }
+
+    .waxa-assets-modal,
+    .waxa-assets-modal.waxa-assets-small,
+    .waxa-assets-modal.waxa-assets-standalone {
+        width: 100%;
+        max-width: none;
+        height: 100dvh;
+        max-height: 100dvh;
+        border: 0;
+        border-radius: 0;
+        /* Home-screen launches on iOS draw under the notch and the home bar. */
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    .waxa-assets-header {
+        gap: 8px;
+        padding: 10px 12px 8px;
+    }
+
+    .waxa-assets-kicker {
+        display: none;
+    }
+
+    .waxa-assets-heading h2 {
+        font-size: 16px;
+    }
+
+    .waxa-assets-subtitle {
+        max-width: 100%;
+        font-size: 11px;
+    }
+
+    .waxa-assets-close {
+        width: 40px;
+        height: 40px;
+        font-size: 24px;
+    }
+
+    /* Search keeps a row of its own; the actions get the row underneath. */
+    .waxa-assets-toolbar,
+    .waxa-assets-toolbar.waxa-assets-toolbar-single {
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 8px 12px;
+    }
+
+    .waxa-assets-searchgroup,
+    .waxa-assets-toolbar.is-compact .waxa-assets-searchgroup {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
+    .waxa-assets-toolbar.is-compact .waxa-assets-searchgroup .waxa-assets-input,
+    .waxa-assets-searchgroup .waxa-assets-input {
+        width: auto;
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+
+    .waxa-assets-searchgroup .waxa-assets-select {
+        max-width: 104px;
+    }
+
+    .waxa-assets-compactwrap {
+        flex: 1 1 100%;
+        justify-content: space-between;
+        margin-left: 0;
+    }
+
+    .waxa-assets-filtergroup {
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+        margin-left: 0;
+    }
+
+    .waxa-assets-divider {
+        display: none;
+    }
+
+    .waxa-assets-compactpanel {
+        right: auto;
+        left: 0;
+        width: calc(100vw - 24px);
+        max-height: 60vh;
+    }
+
+    /* The batch bar scrolls sideways rather than stacking into three rows and
+       eating the screen it is meant to give back. */
+    .waxa-assets-batchbar {
+        flex-wrap: nowrap;
+        justify-content: flex-start;
+        gap: 8px;
+        padding: 8px 12px;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .waxa-assets-batchbar::-webkit-scrollbar {
+        display: none;
+    }
+
+    .waxa-assets-batchcount,
+    .waxa-assets-batchgroup,
+    .waxa-assets-dropdown {
+        flex: none;
+    }
+
+    .waxa-assets-scroll {
+        padding: 10px 12px 16px;
+    }
+
+    .waxa-assets-footer,
+    .waxa-assets-footer.waxa-assets-results-footer {
+        padding: 8px 12px;
+    }
+
+    .waxa-assets-pager {
+        gap: 6px;
+        font-size: 12px;
+    }
+
+    .waxa-assets-pageinput {
+        width: 52px;
+    }
+
+    /* The folder tree overlays the list instead of squeezing it to 186px. */
+    .waxa-assets-browse {
+        position: relative;
+    }
+
+    .waxa-assets-folders {
+        position: absolute;
+        inset: 0;
+        z-index: 30;
+        width: 100%;
+        flex-basis: auto;
+        max-height: none;
+    }
+
+    /* Inputs at 16px so iOS does not zoom the page on focus; controls tall
+       enough to hit with a thumb. */
+    .waxa-assets-body {
+        padding: 12px;
+    }
+
+    .waxa-assets-modal input,
+    .waxa-assets-modal textarea,
+    .waxa-assets-modal select {
+        font-size: 16px;
+    }
+
+    .waxa-assets-button,
+    .waxa-assets-chip {
+        min-height: 40px;
+    }
+
+    .waxa-assets-tabs {
+        overflow-x: auto;
+        flex-wrap: nowrap;
+    }
+
+    .waxa-assets-tab {
+        flex: 1 0 auto;
+    }
+
+    .waxa-assets-field .waxa-assets-ageinput {
+        width: 100%;
+        max-width: 200px;
+    }
+
+    /* Lightbox: keyboard hints are dead weight, the arrows sit closer to the
+       edge and the bar wraps instead of overflowing. */
+    .waxa-assets-lightbox {
+        padding: 56px 6px 96px;
+    }
+
+    .waxa-assets-lightbox-keys {
+        display: none;
+    }
+
+    .waxa-assets-lightbox-nav {
+        width: 34px;
+        height: 34px;
+        font-size: 20px;
+        line-height: 34px;
+    }
+
+    .waxa-assets-lightbox-bar {
+        left: 12px;
+        right: 12px;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 11px;
+    }
+
+    .waxa-assets-lightbox-stage img,
+    .waxa-assets-lightbox-stage video {
+        max-height: calc(100dvh - 170px);
+    }
+
+    .waxa-assets-lightbox-body {
+        height: calc(100dvh - 150px);
+    }
+
+    .waxa-assets-tile-info {
+        padding: 6px 7px 7px;
+    }
 }

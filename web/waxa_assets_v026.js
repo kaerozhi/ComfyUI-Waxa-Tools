@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.4.4";
+const PLUGIN_VERSION = "0.5.0";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -2755,6 +2755,33 @@ function openLightbox(current, index) {
     };
     prev.addEventListener("click", () => step(-1));
     next.addEventListener("click", () => step(1));
+
+    // A phone has no arrow keys: a horizontal swipe does the same job. Vertical
+    // drags are left alone so the info panel can still be scrolled with a thumb.
+    let touchStart = null;
+    overlay.addEventListener(
+        "touchstart",
+        (event) => {
+            const touch = event.changedTouches[0];
+            touchStart = { x: touch.clientX, y: touch.clientY };
+        },
+        { passive: true },
+    );
+    overlay.addEventListener(
+        "touchend",
+        (event) => {
+            if (!touchStart) return;
+            const touch = event.changedTouches[0];
+            const dx = touch.clientX - touchStart.x;
+            const dy = touch.clientY - touchStart.y;
+            touchStart = null;
+            if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+            // Native controls keep their own drag gestures.
+            if (event.target.closest?.("video[controls], audio[controls]")) return;
+            step(dx < 0 ? 1 : -1);
+        },
+        { passive: true },
+    );
     close.addEventListener("click", closeLightbox);
     overlay.addEventListener("click", (event) => {
         if (event.target === overlay) closeLightbox();
@@ -3073,6 +3100,10 @@ function openCardMenu(event, current, index, tile) {
 // ----------------------------------------------------------------------- tiles
 
 const MASONRY_MIN_COLUMN = 220;
+// A 390px phone with a 220px floor would get one full-bleed column; 148 lets two
+// thumbnails sit side by side, which is how every phone gallery reads.
+const MASONRY_MIN_COLUMN_PHONE = 148;
+const MASONRY_PHONE_WIDTH = 560;
 const MASONRY_GAP = 12;
 
 /**
@@ -3094,9 +3125,11 @@ function layoutMasonry(current) {
     }
     const width = grid.clientWidth;
     if (!width) return;
+    const minColumn =
+        width <= MASONRY_PHONE_WIDTH ? MASONRY_MIN_COLUMN_PHONE : MASONRY_MIN_COLUMN;
     const columns = Math.max(
         1,
-        Math.floor((width + MASONRY_GAP) / (MASONRY_MIN_COLUMN + MASONRY_GAP)),
+        Math.floor((width + MASONRY_GAP) / (minColumn + MASONRY_GAP)),
     );
     const columnWidth = (width - MASONRY_GAP * (columns - 1)) / columns;
     for (const tile of tiles) {
@@ -3570,6 +3603,27 @@ async function openResults(options = {}) {
     const folderPanel = element("aside", "waxa-assets-folders");
     folderPanel.hidden = true;
     browse.append(scroll, folderPanel);
+
+    // The header only earns its height at the top of the list: scrolling down
+    // folds it away (leaving the toolbar), scrolling back up brings it in. A
+    // threshold keeps a one-pixel jitter from flickering it.
+    let lastScrollTop = 0;
+    const HEAD_COLLAPSE_AFTER = 56;
+    scroll.addEventListener(
+        "scroll",
+        () => {
+            const top = scroll.scrollTop;
+            if (top <= HEAD_COLLAPSE_AFTER) {
+                modal.classList.remove("is-head-hidden");
+            } else if (top > lastScrollTop + 6) {
+                modal.classList.add("is-head-hidden");
+            } else if (top < lastScrollTop - 6) {
+                modal.classList.remove("is-head-hidden");
+            }
+            lastScrollTop = top;
+        },
+        { passive: true },
+    );
 
     const footer = element("div", "waxa-assets-footer waxa-assets-results-footer");
     const pager = element("div", "waxa-assets-pager");
