@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.4.2";
+const PLUGIN_VERSION = "0.4.3";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -74,9 +74,30 @@ const STRINGS = {
         ratingCleared: "评分已清除",
         failed: "操作失败",
         settings: "设置",
-        settingsTitle: "发布与上传",
-        settingsHint:
-            "不是每个人都要这些出口，所以默认按需开启；关掉后菜单项和快捷键一起消失。",
+        settingsTitle: "设置",
+        settingsHint: "全局偏好与发布出口各占一个页签，改动即时生效。",
+        tabGeneral: "全局设置",
+        tabPublish: "发布相关",
+        hiddenTitle: "隐藏文件夹",
+        hiddenHint:
+            "选中的文件夹（含子目录）不会出现在列表和统计里，磁盘上原封不动。Lora 预览图这类不想看又不能删的东西放在这里。",
+        hiddenNone: "还没有隐藏任何文件夹。",
+        hiddenRemove: "取消隐藏",
+        hiddenRoot: "根目录",
+        hiddenSave: "保存隐藏列表",
+        hiddenSaved: "隐藏列表已保存，列表已刷新",
+        hiddenEmpty: "这个目录下没有子文件夹。",
+        credsSaved: "已连接 · 修改凭据",
+        credsMissing: "尚未连接 · 填写凭据",
+        credsHint: "凭据保存后收在这一栏里，需要换 token 或地址时再展开。",
+        selectAll: "全选",
+        publish: "发布…",
+        publishCivitai: "发布到 Civitai",
+        publishPiclist: "上传到 PicList",
+        publishCivitaiOff: "在设置里开启并验证 Token",
+        publishPiclistOff: "在设置里开启 PicList",
+        publishNoImage: "选中的项目里没有可发布的图片",
+        publishOneAtATime: "Civitai 一次发一张，已为第一张打开窗口",
         settingsCivitai: "Civitai 发布",
         settingsCivitaiHint: "右键菜单的「发布 / 快速发布」与灯箱里的 P；需要先验证 Token",
         civitaiKey: "Civitai API Token",
@@ -316,9 +337,30 @@ const STRINGS = {
         ratingCleared: "Rating cleared",
         failed: "Operation failed",
         settings: "Settings",
-        settingsTitle: "Publishing & uploads",
-        settingsHint:
-            "Not everyone wants publish buttons, so both targets are opt-in here; turning one off also drops its menu entries and shortcut.",
+        settingsTitle: "Settings",
+        settingsHint: "Global preferences and publish targets get a tab each; changes apply at once.",
+        tabGeneral: "General",
+        tabPublish: "Publishing",
+        hiddenTitle: "Hidden folders",
+        hiddenHint:
+            "Checked folders (and their subfolders) disappear from the list and the counts; nothing is touched on disk. Lora previews belong here.",
+        hiddenNone: "No folders hidden yet.",
+        hiddenRemove: "Stop hiding",
+        hiddenRoot: "Root",
+        hiddenSave: "Save hidden list",
+        hiddenSaved: "Hidden list saved, list refreshed",
+        hiddenEmpty: "No subfolders here.",
+        credsSaved: "Connected · edit",
+        credsMissing: "Not connected · add credentials",
+        credsHint: "Credentials fold away once saved; open this when you need a new token or URL.",
+        selectAll: "Select all",
+        publish: "Publish…",
+        publishCivitai: "Publish to Civitai",
+        publishPiclist: "Upload to PicList",
+        publishCivitaiOff: "Enable and verify a token in Settings",
+        publishPiclistOff: "Enable PicList in Settings",
+        publishNoImage: "Nothing publishable in this selection",
+        publishOneAtATime: "Civitai takes one image at a time; opened the first",
         settingsCivitai: "Civitai publishing",
         settingsCivitaiHint: "The Publish / Quick publish menu items and P in the lightbox; the token must verify first",
         civitaiKey: "Civitai API token",
@@ -600,6 +642,7 @@ function stop(event) {
 // entries, the P / U shortcuts and the batch chip all read this one object.
 
 const PUBLISH_SETTINGS_URL = "/waxa/publish/settings";
+const GENERAL_SETTINGS_URL = "/waxa/settings/general";
 const PICLIST_DEFAULT_URL = "http://127.0.0.1:36677";
 
 async function loadPublishSettings(force = false) {
@@ -1185,18 +1228,6 @@ function switchRow(label, hint, checked, onToggle) {
 }
 
 /**
- * Credentials for one target, shown under its switch.
- *
- * A target only switches on after its connection test passes: a publish menu
- * entry that fails on click is worse than no entry at all.
- */
-function targetSection(fields) {
-    const box = element("div", "waxa-assets-settingsgroup");
-    box.append(...fields);
-    return box;
-}
-
-/**
  * Which publish targets exist. Both switches write straight through to the
  * backend, so the menus of any other open tab follow on the next open.
  */
@@ -1223,6 +1254,13 @@ async function openSettingsDialog() {
     close.addEventListener("click", closeTagDialog);
     header.append(heading, close);
 
+    const tabs = element("div", "waxa-assets-tabs");
+    const generalTab = element("button", "waxa-assets-tab is-active", T.tabGeneral);
+    generalTab.type = "button";
+    const publishTab = element("button", "waxa-assets-tab", T.tabPublish);
+    publishTab.type = "button";
+    tabs.append(generalTab, publishTab);
+
     const body = element("div", "waxa-assets-body");
     const status = element("div", "waxa-assets-status");
     const footer = element("div", "waxa-assets-footer");
@@ -1243,7 +1281,210 @@ async function openSettingsDialog() {
         return saved;
     };
 
-    // ---------------------------------------------------------------- Civitai
+    /** A collapsed group: credentials are noise once they already work. */
+    const disclosure = (titleText, hint, buildFields, open = false) => {
+        const box = element("details", "waxa-assets-disclosure");
+        box.open = open;
+        const summary = element("summary", "waxa-assets-disclosure-head", titleText);
+        const inner = element("div", "waxa-assets-disclosure-body");
+        if (hint) inner.append(element("p", "waxa-assets-hint", hint));
+        inner.append(...buildFields());
+        box.append(summary, inner);
+        return box;
+    };
+
+    // ------------------------------------------------------------- general tab
+    const generalPanel = element("div", "waxa-assets-settingspanel");
+
+    let hiddenFolders = [];
+    try {
+        const saved = await apiJson(GENERAL_SETTINGS_URL);
+        hiddenFolders = Array.isArray(saved?.hidden_folders) ? saved.hidden_folders : [];
+    } catch {
+        hiddenFolders = [];
+    }
+
+    const chipsRow = element("div", "waxa-assets-hiddenchips");
+    const renderChips = () => {
+        chipsRow.replaceChildren();
+        if (!hiddenFolders.length) {
+            chipsRow.append(element("span", "waxa-assets-hint", T.hiddenNone));
+            return;
+        }
+        for (const folder of [...hiddenFolders]) {
+            const chip = element("span", "waxa-assets-hiddenchip");
+            chip.append(element("span", "", folder));
+            const remove = element("button", "waxa-assets-hiddenchip-x", "×");
+            remove.type = "button";
+            remove.setAttribute("aria-label", T.hiddenRemove);
+            remove.addEventListener("click", () => {
+                hiddenFolders = hiddenFolders.filter((item) => item !== folder);
+                renderChips();
+                void browseFolder(browsePath);
+            });
+            chip.append(remove);
+            chipsRow.append(chip);
+        }
+    };
+    renderChips();
+
+    const rootSelect = buildSelect(
+        [
+            ["output", "output"],
+            ["input", "input"],
+            ["temp", "temp"],
+        ],
+        "output",
+        (value) => {
+            browsePath = { root: value, path: "" };
+            void browseFolder(browsePath);
+        },
+    );
+
+    const crumb = element("div", "waxa-assets-crumb");
+    const folderList = element("div", "waxa-assets-folderlist");
+    let browsePath = { root: "output", path: "" };
+
+    const isHidden = (path) =>
+        hiddenFolders.some((item) => path === item || path.startsWith(item + "/"));
+
+    const toggleFolder = (path) => {
+        const covering = hiddenFolders.find(
+            (item) => item === path || path.startsWith(item + "/"),
+        );
+        if (covering) {
+            hiddenFolders = hiddenFolders.filter((item) => item !== covering);
+        } else {
+            hiddenFolders = [
+                ...hiddenFolders.filter((item) => !item.startsWith(path + "/")),
+                path,
+            ];
+        }
+        renderChips();
+        void browseFolder(browsePath);
+    };
+
+    const browseFolder = async (target) => {
+        browsePath = target;
+        crumb.replaceChildren(element("span", "waxa-assets-crumb-root", target.root));
+        const parts = target.path ? target.path.split("/") : [];
+        let walked = "";
+        for (const part of parts) {
+            walked = walked ? `${walked}/${part}` : part;
+            const step = element("button", "waxa-assets-crumb-step", part);
+            step.type = "button";
+            const here = walked;
+            step.addEventListener("click", () =>
+                void browseFolder({ root: target.root, path: here }),
+            );
+            crumb.append(element("span", "waxa-assets-crumb-sep", "/"), step);
+        }
+        folderList.replaceChildren(
+            element("p", "waxa-assets-hint", T.loading),
+        );
+        try {
+            const params = new URLSearchParams({
+                root: target.root,
+                path: target.path,
+                all: "1",
+            });
+            const payload = await apiJson(`/waxa/assets/folders?${params.toString()}`);
+            const rows = [];
+            if (target.path) {
+                const up = element("button", "waxa-assets-folderrow up", "‹  ..");
+                up.type = "button";
+                up.addEventListener("click", () => {
+                    const parent = target.path.split("/").slice(0, -1).join("/");
+                    void browseFolder({ root: target.root, path: parent });
+                });
+                rows.push(up);
+            }
+            for (const folder of payload?.folders || []) {
+                const row = element("div", "waxa-assets-folderrow");
+                const box = element("input");
+                box.type = "checkbox";
+                box.checked = isHidden(folder.path);
+                box.addEventListener("change", () => toggleFolder(folder.path));
+                const name = element("button", "waxa-assets-foldername", folder.name);
+                name.type = "button";
+                name.title = folder.path;
+                name.addEventListener("click", () =>
+                    void browseFolder({ root: target.root, path: folder.path }),
+                );
+                const count = element(
+                    "span",
+                    "waxa-assets-foldercount",
+                    folder.files ? String(folder.files) : "",
+                );
+                const enter = folder.has_children
+                    ? element("button", "waxa-assets-folderenter", "›")
+                    : element("span", "waxa-assets-folderenter", "");
+                if (folder.has_children) {
+                    enter.type = "button";
+                    enter.addEventListener("click", () =>
+                        void browseFolder({ root: target.root, path: folder.path }),
+                    );
+                }
+                row.append(box, name, count, enter);
+                rows.push(row);
+            }
+            if (!rows.length) rows.push(element("p", "waxa-assets-hint", T.hiddenEmpty));
+            folderList.replaceChildren(...rows);
+        } catch (error) {
+            folderList.replaceChildren(
+                element("p", "waxa-assets-hint", error.message || String(error)),
+            );
+        }
+    };
+
+    const pickerHead = element("div", "waxa-assets-pickerhead");
+    pickerHead.append(element("span", "", T.hiddenRoot), rootSelect);
+
+    const pickerBox = element("div", "waxa-assets-settingsgroup");
+    pickerBox.append(
+        element("p", "waxa-assets-hint", T.hiddenHint),
+        chipsRow,
+        pickerHead,
+        crumb,
+        folderList,
+    );
+
+    const saveHidden = element("button", "waxa-assets-button primary", T.hiddenSave);
+    saveHidden.type = "button";
+    saveHidden.addEventListener("click", async () => {
+        saveHidden.disabled = true;
+        try {
+            const saved = await apiJson(GENERAL_SETTINGS_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ hidden_folders: hiddenFolders }),
+            });
+            hiddenFolders = Array.isArray(saved?.hidden_folders)
+                ? saved.hidden_folders
+                : hiddenFolders;
+            renderChips();
+            await browseFolder(browsePath);
+            say("success", T.hiddenSaved);
+            // The open browser is now showing rows that may have just vanished.
+            if (state.results?.reload) await state.results.reload(false);
+        } catch (error) {
+            say("error", error.message || String(error));
+        } finally {
+            saveHidden.disabled = false;
+        }
+    });
+
+    generalPanel.append(
+        element("h3", "waxa-assets-sectionhead", T.hiddenTitle),
+        pickerBox,
+        element("div", "waxa-assets-settingsactions", saveHidden),
+    );
+    void browseFolder(browsePath);
+
+    // ------------------------------------------------------------- publish tab
+    const publishPanel = element("div", "waxa-assets-settingspanel");
+    publishPanel.hidden = true;
+
     let civitaiSettings = null;
     try {
         civitaiSettings = await apiJson("/waxa/civitai/settings");
@@ -1266,11 +1507,6 @@ async function openSettingsDialog() {
     civitaiLink.target = "_blank";
     civitaiLink.rel = "noreferrer";
     civitaiHint.append(civitaiLink);
-
-    const civitaiBox = targetSection([
-        editorField(T.civitaiKey, civitaiKey),
-        civitaiHint,
-    ]);
 
     /** Save the typed token (if any), then ask Civitai whether it works. */
     const testCivitai = async () => {
@@ -1309,8 +1545,24 @@ async function openSettingsDialog() {
         }
     };
 
-    // ---------------------------------------------------------------- PicList
-    const piclistBox = targetSection([]);
+    const civitaiTest = element("button", "waxa-assets-button", T.civitaiTest);
+    civitaiTest.type = "button";
+    civitaiTest.addEventListener("click", async () => {
+        civitaiTest.disabled = true;
+        await testCivitai();
+        civitaiTest.disabled = false;
+    });
+
+    const civitaiBox = disclosure(
+        civitaiSettings?.has_key || civitaiSettings?.key_hint ? T.credsSaved : T.credsMissing,
+        T.credsHint,
+        () => [
+            editorField(T.civitaiKey, civitaiKey),
+            civitaiHint,
+            element("div", "waxa-assets-settingsactions", civitaiTest),
+        ],
+    );
+
     const urlInput = element("input", "waxa-assets-input");
     urlInput.value = current.piclist.url;
     urlInput.placeholder = PICLIST_DEFAULT_URL;
@@ -1324,12 +1576,6 @@ async function openSettingsDialog() {
     const configInput = element("input", "waxa-assets-input");
     configInput.value = current.piclist.config_name;
     configInput.placeholder = T.piclistConfig;
-    piclistBox.append(
-        editorField(T.piclistUrl, urlInput),
-        editorField(T.piclistKey, keyInput),
-        editorField(T.piclistPicbed, picbedInput),
-        editorField(T.piclistConfig, configInput),
-    );
 
     const savePiclist = async () => {
         await patch({
@@ -1362,10 +1608,38 @@ async function openSettingsDialog() {
         }
     };
 
-    // ---------------------------------------------------------------- switches
-    //
+    const piclistTest = element("button", "waxa-assets-button", T.piclistTest);
+    piclistTest.type = "button";
+    piclistTest.addEventListener("click", async () => {
+        piclistTest.disabled = true;
+        await testPiclist();
+        piclistTest.disabled = false;
+    });
+    const piclistSave = element("button", "waxa-assets-button", T.save);
+    piclistSave.type = "button";
+    piclistSave.addEventListener("click", async () => {
+        try {
+            await savePiclist();
+            say("success", T.piclistSaved);
+        } catch (error) {
+            say("error", error.message || String(error));
+        }
+    });
+
+    const piclistBox = disclosure(
+        current.piclist.key_masked ? T.credsSaved : T.credsMissing,
+        T.credsHint,
+        () => [
+            editorField(T.piclistUrl, urlInput),
+            editorField(T.piclistKey, keyInput),
+            editorField(T.piclistPicbed, picbedInput),
+            editorField(T.piclistConfig, configInput),
+            element("div", "waxa-assets-settingsactions", piclistTest, piclistSave),
+        ],
+    );
+
     // Turning a target on runs its connection test first: an entry that fails
-    // on click is worse than no entry. A failed test leaves the switch off.
+    // on click is worse than no entry.
     const enableTarget = async (box, test, enablePayload) => {
         if (!box.checked) {
             await patch(enablePayload(false)).catch((error) =>
@@ -1408,39 +1682,32 @@ async function openSettingsDialog() {
             })),
     );
 
-    // Credentials stay visible even while a target is off: you need a working
-    // token before the switch can turn on, so hiding the field would trap you.
-    body.append(civitaiSwitch, civitaiBox, piclistSwitch, piclistBox);
+    publishPanel.append(
+        element("h3", "waxa-assets-sectionhead", T.tabPublish),
+        civitaiSwitch,
+        civitaiBox,
+        piclistSwitch,
+        piclistBox,
+    );
 
-    const save = element("button", "waxa-assets-button", T.save);
-    save.type = "button";
-    save.addEventListener("click", async () => {
-        try {
-            await savePiclist();
-            say("success", T.piclistSaved);
-        } catch (error) {
-            say("error", error.message || String(error));
-        }
-    });
+    // ------------------------------------------------------------------- shell
+    const showTab = (publish) => {
+        generalPanel.hidden = publish;
+        publishPanel.hidden = !publish;
+        generalTab.classList.toggle("is-active", !publish);
+        publishTab.classList.toggle("is-active", publish);
+        body.scrollTop = 0;
+    };
+    generalTab.addEventListener("click", () => showTab(false));
+    publishTab.addEventListener("click", () => showTab(true));
 
-    const civitaiTest = element("button", "waxa-assets-button", T.civitaiTest);
-    civitaiTest.type = "button";
-    civitaiTest.addEventListener("click", async () => {
-        civitaiTest.disabled = true;
-        await testCivitai();
-        civitaiTest.disabled = false;
-    });
-    const piclistTest = element("button", "waxa-assets-button", T.piclistTest);
-    piclistTest.type = "button";
-    piclistTest.addEventListener("click", async () => {
-        piclistTest.disabled = true;
-        await testPiclist();
-        piclistTest.disabled = false;
-    });
+    const done = element("button", "waxa-assets-button", T.close);
+    done.type = "button";
+    done.addEventListener("click", closeTagDialog);
+    footer.append(done);
 
-    footer.append(civitaiTest, piclistTest, save);
-
-    modal.append(header, body, status, footer);
+    body.append(generalPanel, publishPanel);
+    modal.append(header, tabs, body, status, footer);
     backdrop.append(modal);
     backdrop.addEventListener("click", (event) => {
         if (event.target === backdrop) closeTagDialog();
@@ -1852,8 +2119,30 @@ function publishDescriptor(asset) {
     };
 }
 
-async function deleteAsset(asset, current, deleteFile = false, options = {}) {
-    if (!window.confirm(deleteFile ? T.deleteFileConfirm : T.deleteConfirm)) return false;
+/**
+ * Civitai takes one asset per post, so a multi-selection publishes the first
+ * still and says so instead of quietly dropping the rest.
+ */
+async function publishSelectionToCivitai(current) {
+    const civitai = window.waxaCivitai;
+    if (!civitai) {
+        toast("warning", T.publishCivitai, T.publishCivitaiOff);
+        return;
+    }
+    const picked = selectedAssets(current).filter(
+        (asset) =>
+            asset.kind === "image" &&
+            ["output", "input", "temp"].includes(asset.source),
+    );
+    if (!picked.length) {
+        toast("warning", T.publishCivitai, T.publishNoImage);
+        return;
+    }
+    civitai.open(publishDescriptor(picked[0]));
+    if (picked.length > 1) toast("info", T.publishCivitai, T.publishOneAtATime);
+}
+
+async function deleteAsset(asset, current, deleteFile = false, options = {}) {    if (!window.confirm(deleteFile ? T.deleteFileConfirm : T.deleteConfirm)) return false;
     try {
         const result = await apiJson("/waxa/assets/delete", {
             method: "POST",
@@ -2032,7 +2321,7 @@ function paintSelection(current) {
     if (current.quickWrap) {
         const usable = hasMontageEntry(current);
         current.quickWrap.hidden = !usable;
-        if (!usable && current.closeQuickMenu) current.closeQuickMenu();
+        if (!usable) current.closeMenus?.();
     }
 }
 
@@ -3319,59 +3608,121 @@ async function openResults(options = {}) {
             submitTags();
         }
     });
-    const batchUpload = element("button", "waxa-assets-chip", T.upload);
-    batchUpload.type = "button";
-    // Only offered when the target is configured; the rest of the bar stays put.
-    batchUpload.hidden = !piclistEnabled();
-    batchUpload.addEventListener("click", () => {
-        const picked = current.items.filter((asset) =>
-            current.selected.has(asset.id),
-        );
-        void uploadToPiclist(picked);
-    });
-    const batchMontage = element("button", "waxa-assets-chip", T.quickEdit);
-    batchMontage.type = "button";
-    batchMontage.setAttribute("aria-haspopup", "menu");
-    batchMontage.setAttribute("aria-expanded", "false");
-    const quickMenu = element("div", "waxa-assets-menu");
-    quickMenu.hidden = true;
-    quickMenu.setAttribute("role", "menu");
-    const quickMontage = element("button", "waxa-assets-menu-item", T.montageTitle);
-    quickMontage.type = "button";
-    quickMontage.setAttribute("role", "menuitem");
-    quickMontage.addEventListener("click", () => {
-        closeQuickMenu();
-        void openMontageDialog(current);
-    });
-    // The video cut lands later; the slot stays visible so the menu reads as
-    // a place for more editing actions rather than a single hidden button.
-    const quickStitch = element("button", "waxa-assets-menu-item", T.stitchVideo);
-    quickStitch.type = "button";
-    quickStitch.disabled = true;
-    quickStitch.setAttribute("role", "menuitem");
-    quickStitch.append(
-        element("span", "waxa-assets-menu-hint", T.comingSoon),
+    /**
+     * A chip with a menu under it. The menu is position:fixed and placed from
+     * the button's rect on open: the dialog clips its own overflow, so an
+     * absolutely positioned menu inside the bar would never be seen.
+     */
+    const menuItem = (label, onSelect, hint) => {
+        const item = element("button", "waxa-assets-menu-item", label);
+        item.type = "button";
+        item.setAttribute("role", "menuitem");
+        if (!onSelect) {
+            item.disabled = true;
+            if (hint) item.append(element("span", "waxa-assets-menu-hint", hint));
+            return item;
+        }
+        item.addEventListener("click", () => {
+            onSelect();
+        });
+        return item;
+    };
+
+    const dropdowns = [];
+
+    const makeDropdown = (label) => {
+        const button = element("button", "waxa-assets-chip", label);
+        button.type = "button";
+        button.setAttribute("aria-haspopup", "menu");
+        button.setAttribute("aria-expanded", "false");
+        const menu = element("div", "waxa-assets-menu");
+        menu.hidden = true;
+        menu.setAttribute("role", "menu");
+        const wrap = element("div", "waxa-assets-dropdown");
+        wrap.hidden = true;
+        wrap.append(button, menu);
+
+        const close = () => {
+            if (menu.hidden) return;
+            menu.hidden = true;
+            button.setAttribute("aria-expanded", "false");
+            window.removeEventListener("scroll", close, true);
+            window.removeEventListener("resize", close);
+        };
+        const place = () => {
+            const rect = button.getBoundingClientRect();
+            const width = menu.offsetWidth || 200;
+            const height = menu.offsetHeight || 120;
+            const left = Math.min(
+                Math.max(8, rect.left),
+                Math.max(8, window.innerWidth - width - 8),
+            );
+            let top = rect.bottom + 6;
+            if (top + height > window.innerHeight - 8) {
+                top = Math.max(8, rect.top - height - 6);
+            }
+            menu.style.left = `${Math.round(left)}px`;
+            menu.style.top = `${Math.round(top)}px`;
+        };
+        const open = () => {
+            for (const other of dropdowns) if (other !== api) other.close();
+            menu.hidden = false;
+            button.setAttribute("aria-expanded", "true");
+            place();
+            // The menu is fixed, so it would hang in mid-air over a scrolling grid.
+            window.addEventListener("scroll", close, true);
+            window.addEventListener("resize", close);
+        };
+        button.addEventListener("click", (event) => {
+            event.stopPropagation();
+            if (menu.hidden) open();
+            else close();
+        });
+        const api = { wrap, button, menu, close };
+        dropdowns.push(api);
+        return api;
+    };
+
+    const quick = makeDropdown(T.quickEdit);
+    quick.menu.append(
+        menuItem(T.montageTitle, () => {
+            quick.close();
+            void openMontageDialog(current);
+        }),
+        // The video cut lands later; the slot stays visible so the menu reads as
+        // a place for more editing actions rather than a single hidden button.
+        menuItem(T.stitchVideo, null, T.comingSoon),
     );
-    quickMenu.append(quickMontage, quickStitch);
-    const quickWrap = element("div", "waxa-assets-dropdown");
-    quickWrap.hidden = true;
-    quickWrap.append(batchMontage, quickMenu);
-    const closeQuickMenu = () => {
-        quickMenu.hidden = true;
-        batchMontage.setAttribute("aria-expanded", "false");
-    };
-    const toggleQuickMenu = () => {
-        const open = quickMenu.hidden;
-        quickMenu.hidden = !open;
-        batchMontage.setAttribute("aria-expanded", open ? "true" : "false");
-    };
-    batchMontage.addEventListener("click", (event) => {
-        event.stopPropagation();
-        toggleQuickMenu();
-    });
+
+    const publish = makeDropdown(T.publish);
+    const civitaiItem = menuItem(
+        T.publishCivitai,
+        civitaiEnabled()
+            ? () => {
+                  publish.close();
+                  void publishSelectionToCivitai(current);
+              }
+            : null,
+        T.publishCivitaiOff,
+    );
+    const piclistItem = menuItem(
+        T.publishPiclist,
+        piclistEnabled()
+            ? () => {
+                  publish.close();
+                  void uploadToPiclist(selectedAssets(current));
+              }
+            : null,
+        T.publishPiclistOff,
+    );
+    publish.menu.append(civitaiItem, piclistItem);
+    publish.wrap.hidden = !civitaiEnabled() && !piclistEnabled();
+
     modal.addEventListener("click", (event) => {
-        if (quickMenu.hidden) return;
-        if (!quickWrap.contains(event.target)) closeQuickMenu();
+        for (const dropdown of dropdowns) {
+            if (dropdown.menu.hidden) continue;
+            if (!dropdown.wrap.contains(event.target)) dropdown.close();
+        }
     });
     const batchRemove = element("button", "waxa-assets-chip", T.batchRemove);
     batchRemove.type = "button";
@@ -3393,12 +3744,23 @@ async function openResults(options = {}) {
     });
     const batchTagGroup = element("div", "waxa-assets-batchgroup");
     batchTagGroup.append(batchTagInput, batchTagButton);
+    const batchSelectAll = element("button", "waxa-assets-chip", T.selectAll);
+    batchSelectAll.type = "button";
+    batchSelectAll.addEventListener("click", () => {
+        for (const asset of current.items) current.selected.add(asset.id);
+        paintSelection(current);
+    });
+    const closeMenus = () => {
+        for (const dropdown of dropdowns) dropdown.close();
+    };
+    const menusOpen = () => dropdowns.some((dropdown) => !dropdown.menu.hidden);
     batchBar.append(
         batchCount,
+        batchSelectAll,
         batchRating,
         batchTagGroup,
-        quickWrap,
-        batchUpload,
+        quick.wrap,
+        publish.wrap,
         batchRemove,
         batchDeleteButton,
         batchClear,
@@ -3440,9 +3802,9 @@ async function openResults(options = {}) {
         anchorIndex: null,
         batchBar,
         batchCount,
-        quickWrap,
-        quickMenu,
-        closeQuickMenu,
+        quickWrap: quick.wrap,
+        closeMenus,
+        menusOpen,
         fetchPage: null,
         refreshStats,
         reload: null,
@@ -4498,8 +4860,8 @@ function installHooks() {
     window.setInterval(scheduleScan, 3000);
     document.addEventListener("keydown", (event) => {
         if (event.key !== "Escape") return;
-        if (state.results?.quickMenu && !state.results.quickMenu.hidden) {
-            state.results.closeQuickMenu();
+        if (state.results?.menusOpen?.()) {
+            state.results.closeMenus();
         } else if (state.cardMenu) closeCardMenu();
         else if (state.montageDialog) closeMontageDialog();
         else if (state.tagDialog) closeTagDialog();

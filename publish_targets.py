@@ -46,6 +46,9 @@ def _settings_path() -> str:
 
 def _default_settings() -> dict[str, Any]:
     return {
+        # Folders the browser pretends do not exist. Lora preview dumps and
+        # scratch folders are the usual reason; they stay on disk untouched.
+        "general": {"hidden_folders": []},
         # Civitai stays on: it existed before this switch did, and hiding it from
         # existing users would look like a regression.
         "civitai": {"enabled": True},
@@ -57,6 +60,11 @@ def _default_settings() -> dict[str, Any]:
             "config_name": "",
         },
     }
+
+
+def _clean_folder(value: Any) -> str:
+    text = str(value or "").strip().replace("\\", "/").strip("/")
+    return text
 
 
 def _read_settings() -> dict[str, Any]:
@@ -71,11 +79,28 @@ def _read_settings() -> dict[str, Any]:
         return settings
     if not isinstance(saved, dict):
         return settings
+
+    general = saved.get("general")
+    if isinstance(general, dict):
+        folders = general.get("hidden_folders")
+        if isinstance(folders, list):
+            cleaned = []
+            for value in folders:
+                folder = _clean_folder(value)
+                if folder and folder not in cleaned:
+                    cleaned.append(folder)
+            settings["general"]["hidden_folders"] = cleaned
+
     for section in ("civitai", "piclist"):
         value = saved.get(section)
         if isinstance(value, dict):
             settings[section].update(value)
     return settings
+
+
+def hidden_folders() -> list[str]:
+    """Relative folders ("samples", ".Example/sub") the browser should skip."""
+    return list(_read_settings().get("general", {}).get("hidden_folders") or [])
 
 
 def _write_settings(settings: dict[str, Any]) -> None:
@@ -237,6 +262,36 @@ async def settings_get(_request: web.Request) -> web.Response:
     return web.json_response(_public_settings(), headers={"Cache-Control": "no-store"})
 
 
+async def general_settings_get(_request: web.Request) -> web.Response:
+    return web.json_response(
+        {"hidden_folders": hidden_folders()}, headers={"Cache-Control": "no-store"}
+    )
+
+
+async def general_settings_post(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except (ValueError, TypeError, aiohttp.ContentTypeError):
+        return web.json_response({"error": "bad_request"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "bad_request"}, status=400)
+
+    settings = _read_settings()
+    folders = body.get("hidden_folders")
+    if isinstance(folders, list):
+        cleaned: list[str] = []
+        for value in folders:
+            folder = _clean_folder(value)
+            if folder and folder not in cleaned:
+                cleaned.append(folder)
+        settings["general"]["hidden_folders"] = cleaned
+    _write_settings(settings)
+    return web.json_response(
+        {"ok": True, "hidden_folders": hidden_folders()},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 async def settings_post(request: web.Request) -> web.Response:
     try:
         body = await request.json()
@@ -346,6 +401,8 @@ def register_routes() -> None:
         return
     routes.get("/waxa/publish/settings")(settings_get)
     routes.post("/waxa/publish/settings")(settings_post)
+    routes.get("/waxa/settings/general")(general_settings_get)
+    routes.post("/waxa/settings/general")(general_settings_post)
     routes.post("/waxa/publish/piclist/heartbeat")(piclist_heartbeat)
     routes.post("/waxa/publish/piclist/upload")(piclist_upload)
     _ROUTES_REGISTERED = True

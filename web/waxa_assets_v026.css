@@ -399,9 +399,11 @@
     display: none;
 }
 
+/* Fixed, not absolute: the dialog clips its own overflow, so a menu parked
+   inside the batch bar would be cut off. The JS places it from the chip rect. */
 .waxa-assets-menu {
-    position: absolute;
-    top: calc(100% + 6px);
+    position: fixed;
+    top: 0;
     left: 0;
     z-index: 70;
     display: flex;
@@ -446,6 +448,212 @@
 .waxa-assets-menu-hint {
     font-size: 11px;
     color: rgb(255 255 255 / 0.38);
+}
+
+/* ---------- settings dialog ---------- */
+
+.waxa-assets-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--border-color, #3c3c3c);
+}
+
+.waxa-assets-tab {
+    margin-bottom: -1px;
+    padding: 9px 12px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.waxa-assets-tab:hover {
+    color: var(--input-text, #ddd);
+}
+
+.waxa-assets-tab.is-active {
+    border-bottom-color: var(--p-primary-color, #5b9dff);
+    color: var(--input-text, #fff);
+    font-weight: 600;
+}
+
+.waxa-assets-settingspanel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+/* display:flex above would otherwise defeat the hidden attribute. */
+.waxa-assets-settingspanel[hidden] {
+    display: none;
+}
+
+.waxa-assets-sectionhead {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.waxa-assets-settingsactions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    padding-top: 4px;
+}
+
+.waxa-assets-disclosure {
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 9px;
+    background: rgb(255 255 255 / 0.03);
+}
+
+.waxa-assets-disclosure-head {
+    padding: 9px 12px;
+    color: var(--descrip-text, #a0a0a0);
+    font-size: 12px;
+    cursor: pointer;
+    list-style: none;
+}
+
+.waxa-assets-disclosure-head::-webkit-details-marker {
+    display: none;
+}
+
+.waxa-assets-disclosure-head::after {
+    content: "›";
+    float: right;
+    transition: transform 0.15s ease;
+}
+
+.waxa-assets-disclosure[open] .waxa-assets-disclosure-head::after {
+    transform: rotate(90deg);
+}
+
+.waxa-assets-disclosure-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 0 12px 12px;
+}
+
+.waxa-assets-hiddenchips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.waxa-assets-hiddenchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px 3px 9px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.06);
+    font-size: 12px;
+}
+
+.waxa-assets-hiddenchip-x {
+    padding: 0 3px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    opacity: 0.6;
+    cursor: pointer;
+}
+
+.waxa-assets-hiddenchip-x:hover {
+    opacity: 1;
+}
+
+.waxa-assets-pickerhead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--descrip-text, #a0a0a0);
+}
+
+.waxa-assets-crumb {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    font-size: 12px;
+    color: var(--descrip-text, #a0a0a0);
+}
+
+.waxa-assets-crumb-root {
+    font-weight: 600;
+}
+
+.waxa-assets-crumb-step {
+    padding: 1px 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.waxa-assets-crumb-step:hover {
+    background: rgb(255 255 255 / 0.08);
+}
+
+.waxa-assets-folderlist {
+    display: flex;
+    flex-direction: column;
+    max-height: 220px;
+    overflow-y: auto;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 9px;
+    padding: 4px;
+}
+
+.waxa-assets-folderrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    font-size: 12px;
+}
+
+.waxa-assets-folderrow:hover {
+    background: rgb(255 255 255 / 0.06);
+}
+
+.waxa-assets-foldername {
+    flex: 1 1 auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.waxa-assets-foldercount {
+    color: var(--descrip-text, #888);
+    font-size: 11px;
+}
+
+.waxa-assets-folderenter {
+    width: 18px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--descrip-text, #888);
+    cursor: pointer;
 }
 
 .waxa-assets-batchgroup .waxa-assets-input {

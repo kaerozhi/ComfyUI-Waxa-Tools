@@ -187,6 +187,39 @@ def _day_bounds_ns(value: str | None, *, end: bool) -> int | None:
     return int(datetime.combine(parsed, moment).timestamp() * 1_000_000_000)
 
 
+def _hidden_folders() -> list[str]:
+    """Folders the user chose to keep out of the browser (Lora previews, etc.).
+
+    Stored with the publish settings; read lazily so a broken settings file can
+    never take the whole browser down.
+    """
+    try:
+        try:
+            from .publish_targets import hidden_folders
+        except ImportError:
+            from publish_targets import hidden_folders
+
+        return [str(folder) for folder in hidden_folders() if str(folder).strip()]
+    except Exception:  # noqa: BLE001 - settings are optional
+        return []
+
+
+def _hidden_clauses() -> tuple[list[str], list[Any]]:
+    """SQL that drops rows living inside a hidden folder."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    for folder in _hidden_folders():
+        folder = folder.replace("\\", "/").strip("/")
+        if not folder:
+            continue
+        # Both separator shapes: the DB holds native Windows paths, while the
+        # setting itself is always written with slashes.
+        windows = folder.replace("/", "\\")
+        clauses.append("(ac.path not like ? and ac.path not like ?)")
+        params.extend([f"%\\{windows}\\%", f"%/{folder}/%"])
+    return clauses, params
+
+
 def _build_where(query: dict[str, str]) -> tuple[list[str], list[Any]]:
     where: list[str] = ["ac.is_missing = 0"]
     params: list[Any] = []
@@ -223,6 +256,10 @@ def _build_where(query: dict[str, str]) -> tuple[list[str], list[Any]]:
                 params.extend([variant, _upper_bound(variant)])
         if clauses:
             where.append("(" + " or ".join(clauses) + ")")
+
+    hidden_clauses, hidden_params = _hidden_clauses()
+    where.extend(hidden_clauses)
+    params.extend(hidden_params)
 
     rating = (query.get("rating") or "all").lower()
     rating_expr = "json_extract(a.user_metadata, '$.waxa_rating')"
@@ -341,13 +378,15 @@ def _stats_sync() -> dict[str, int]:
     )
     try:
         counts: dict[str, int] = {}
+        hidden_clauses, hidden_params = _hidden_clauses()
+        extra = "".join(f" and {clause}" for clause in hidden_clauses)
         for group, extensions in EXTENSION_GROUPS.items():
             clauses = " or ".join(["lower(ac.path) like ?" for _ in extensions])
             counts[group] = con.execute(
                 "select count(*) from assets a "
                 "join asset_contents ac on ac.id = a.content_id "
-                f"where ac.is_missing = 0 and ({clauses})",
-                [f"%{extension}" for extension in extensions],
+                f"where ac.is_missing = 0 and ({clauses}){extra}",
+                [f"%{extension}" for extension in extensions] + hidden_params,
             ).fetchone()[0]
     finally:
         con.close()
@@ -983,8 +1022,13 @@ def _meta_sync(asset_id: str) -> dict[str, Any] | None:
 # ----------------------------------------------------------------------- folders
 
 
-def _folders_sync(root_name: str, rel_path: str) -> dict[str, Any]:
-    """Immediate subfolders (with media counts) under one asset root."""
+def _folders_sync(root_name: str, rel_path: str, include_hidden: bool = False) -> dict[str, Any]:
+    """Immediate subfolders (with media counts) under one asset root.
+
+    ``include_hidden`` is what the settings picker uses: dot folders and the
+    ones already hidden have to stay visible there, otherwise they could never
+    be picked or un-picked.
+    """
     prefixes = _root_prefixes()
     name = (root_name or "output").strip().lower()
     if name not in {"output", "input", "temp"}:
@@ -999,6 +1043,8 @@ def _folders_sync(root_name: str, rel_path: str) -> dict[str, Any]:
     if not inside:
         return {"error": "outside_root", "root": name, "path": "", "folders": []}
 
+    hidden = set() if include_hidden else set(_hidden_folders())
+
     folders: list[dict[str, Any]] = []
     files = 0
     try:
@@ -1009,8 +1055,15 @@ def _folders_sync(root_name: str, rel_path: str) -> dict[str, Any]:
     for entry in entries:
         try:
             if entry.is_dir():
-                if entry.name.startswith("."):
-                    continue
+                folder_path = f"{rel}/{entry.name}".strip("/")
+                if not include_hidden:
+                    if entry.name.startswith("."):
+                        continue
+                    if any(
+                        folder_path == item or folder_path.startswith(item + "/")
+                        for item in hidden
+                    ):
+                        continue
                 direct = 0
                 children = 0
                 try:
@@ -1018,7 +1071,7 @@ def _folders_sync(root_name: str, rel_path: str) -> dict[str, Any]:
                         for item in inner:
                             try:
                                 if item.is_dir():
-                                    if not item.name.startswith("."):
+                                    if include_hidden or not item.name.startswith("."):
                                         children += 1
                                 elif item.name.lower().endswith(MEDIA_EXTENSIONS):
                                     direct += 1
@@ -1029,7 +1082,7 @@ def _folders_sync(root_name: str, rel_path: str) -> dict[str, Any]:
                 folders.append(
                     {
                         "name": entry.name,
-                        "path": f"{rel}/{entry.name}".strip("/"),
+                        "path": folder_path,
                         "files": direct,
                         "has_children": children > 0,
                     }
@@ -1314,6 +1367,7 @@ async def asset_folders(request: web.Request) -> web.Response:
         _folders_sync,
         request.query.get("root", "output"),
         request.query.get("path", ""),
+        request.query.get("all") in {"1", "true"},
     )
     return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
