@@ -39,10 +39,10 @@ import folder_paths
 DEFAULT_MCP_URL = "https://mcp.civitai.com/mcp"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # upload_image's documented limit
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
-USER_AGENT = "ComfyUI-Waxa-Tools/0.3.10"
+USER_AGENT = "ComfyUI-Waxa-Tools/0.4.0"
 
 #: Shown in the publish dialog so a stale frontend/backend is obvious.
-PLUGIN_VERSION = "0.3.10"
+PLUGIN_VERSION = "0.4.0"
 
 #: PNG text chunks this feature owns. Everything else in the file is copied
 #: through untouched, so the image bytes and any foreign metadata survive.
