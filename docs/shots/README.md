@@ -9,15 +9,15 @@ README 里的图片都在这个目录，文件名与下表的对应关系不要�
 | `04-selection-batch.jpg` | 框选 + 批量条 | 6 项已选，主题色批量条与卡片左上角勾选同时可见 |
 | `05-search-filter.png` | 工具栏与筛选面板 | 宽屏裁切，展开「筛选」弹出层（时间段 / 标签 / 清除 / 应用） |
 | `06-narrow-toolbar.png` | 窄屏工具栏 | 窗口收窄，可见「文件名 + 搜索｜排序和筛选 / 刷新｜整理 / 文件夹」一行 |
-| `08-civitai-publish.png` | Civitai 发布窗口 | 标题、描述、标签已预填，三个元数据开关可见（API Key 只露末四位） |
+| `08-civitai-publish.png` | Civitai 发布窗口 | 标题、描述、标签已预填，三个元数据开关可见 |
 | `09-organize.png` | 自动整理设置 | 模板输入框、延迟分钟数、保护目录 |
 | `10-model-name.png` | Model Name Extractor | UNet loader → 模型名提取 → 保存图像 的接线 |
+| `11-rightclick.png` | 卡片右键菜单 | 「设计初衷」一节的全景图：预览 / 取提示词 / 工作流 / 发布 / 上传 / 删除 |
 
-另外可补但正文暂未使用的两张：
+另外可补但正文暂未使用的一张：
 
 | 文件名 | 内容 |
 |---|---|
 | `01-toolbar-entry.png` | ComfyUI 顶栏的「Waxa 资产」按钮 |
-| `07-context-menu.png` | 卡片右键菜单展开 |
 
 约定：大图存 JPG（宽 1500px、quality 88，体积控制在几百 KB），界面细节小图存 PNG。整个目录合计尽量压在 2MB 以内。
