@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.3.9";
+const PLUGIN_VERSION = "0.3.10";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -1823,9 +1823,10 @@ async function deleteAsset(asset, current, deleteFile = false, options = {}) {
             toast("success", deleteFile ? T.deleteDone : T.archived, asset.name || "");
         }
         if (options.closeLightbox) closeLightbox();
-        // From the lightbox the page should stay put; everywhere else a reset
-        // keeps the pager honest after a removal.
-        void current?.reload?.(options.reset === false ? false : true);
+        // Stay on the page being browsed. Deleting from page 5 must not throw
+        // the user back to page 1; if the page emptied out, fetchPage walks back
+        // to the last real page on its own.
+        void current?.reload?.(options.reset === true);
         return true;
     } catch (error) {
         toast("error", T.menuDelete, error.message || String(error));
