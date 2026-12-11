@@ -30,10 +30,14 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.3.4";
+const PLUGIN_VERSION = "0.3.5";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
+// Free-form fields the manager owns. Civitai publishing reads them back so a
+// post does not have to be re-typed for every asset.
+const TITLE_META = "waxa_title";
+const DESCRIPTION_META = "waxa_description";
 const UUID_RE =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -205,6 +209,18 @@ const STRINGS = {
         batchPartly: "完成，{n} 个失败",
         batchRatingDone: "已把 {n} 个资产评为 ★{rating}",
         batchRatingCleared: "已清除 {n} 个资产的评分",
+        assetInfo: "资产信息",
+        fieldTitle: "标题",
+        fieldDescription: "描述",
+        fieldTags: "标签",
+        notSetValue: "未填写",
+        edit: "编辑",
+        editorTitle: "编辑资产",
+        editorHint:
+            "标题与描述存在资产的自定义元数据里，标签会同步到 ComfyUI 的标签系统；发布到 CivitAI 时会自动读这三项。",
+        lightboxKeys: "0-5 评分 · D 删除文件 · A 归档 · P 发布 · E 编辑",
+        publishMissing: "发布入口没加载（Civitai 模块未就绪）",
+        archived: "已从资产管理器移除",
     },
     en: {
         filter: "Waxa filter",
@@ -374,6 +390,18 @@ const STRINGS = {
         batchPartly: "Done, {n} failed",
         batchRatingDone: "Rated {n} assets ★{rating}",
         batchRatingCleared: "Cleared the rating of {n} assets",
+        assetInfo: "Asset info",
+        fieldTitle: "Title",
+        fieldDescription: "Description",
+        fieldTags: "Tags",
+        notSetValue: "Not set",
+        edit: "Edit",
+        editorTitle: "Edit asset",
+        editorHint:
+            "Title and description live in the asset's user metadata, tags sync to ComfyUI's tag system, and publishing to CivitAI reads all three back.",
+        lightboxKeys: "0-5 rate · D delete file · A archive · P publish · E edit",
+        publishMissing: "Publishing is not loaded (the Civitai module is missing)",
+        archived: "Removed from the manager",
     },
 };
 
@@ -401,6 +429,7 @@ const state = {
     organizeTimer: null,
     lastSeed: 0,
     lightbox: null,
+    lightboxRefresh: null,
     cardMenu: null,
 };
 
@@ -903,6 +932,28 @@ function closeTagDialog() {
     state.tagDialog = null;
 }
 
+function metaText(asset, key) {
+    const value = asset?.user_metadata?.[key];
+    return value == null ? "" : String(value);
+}
+
+/** Tags minus the synthetic rating ones, the way the editor and Civitai see them. */
+function assetTags(asset) {
+    return (asset?.tags || []).filter((tag) => !tag.startsWith(RATING_PREFIX));
+}
+
+function editorField(label, control, hint) {
+    const field = element("label", "waxa-assets-field");
+    field.append(element("span", "waxa-assets-field-label", label), control);
+    if (hint) field.append(element("span", "waxa-assets-hint", hint));
+    return field;
+}
+
+/**
+ * Title / description / tags in one dialog. The two text fields live in the
+ * asset's user metadata (``waxa_title`` / ``waxa_description``); tags stay in
+ * ComfyUI's own tag system so its filter keeps working.
+ */
 async function openTagEditor(assetId) {
     if (!assetId) return;
     const asset = await loadAsset(assetId);
@@ -912,7 +963,8 @@ async function openTagEditor(assetId) {
     }
     closeTagDialog();
 
-    const backdrop = element("div", "waxa-assets-backdrop");
+    // Elevated: this dialog is reachable from the lightbox (z-index 100001).
+    const backdrop = element("div", "waxa-assets-backdrop waxa-assets-elevated");
     const modal = element("div", "waxa-assets-modal waxa-assets-small");
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
@@ -921,7 +973,7 @@ async function openTagEditor(assetId) {
     const heading = element("div", "waxa-assets-heading");
     heading.append(
         element("span", "waxa-assets-kicker", `Waxa · v${PLUGIN_VERSION}`),
-        element("h2", "", T.tagTitle),
+        element("h2", "", T.editorTitle),
         element("p", "waxa-assets-subtitle", asset.name || asset.display_name || ""),
     );
     const close = element("button", "waxa-assets-close", "×");
@@ -931,16 +983,26 @@ async function openTagEditor(assetId) {
     header.append(heading, close);
 
     const body = element("div", "waxa-assets-body");
-    const original = (asset.tags || []).filter(
-        (tag) => !tag.startsWith(RATING_PREFIX),
-    );
+    const original = assetTags(asset);
+
+    const titleInput = element("input", "waxa-assets-input");
+    titleInput.value = metaText(asset, TITLE_META);
+    titleInput.maxLength = 100;
+    titleInput.placeholder = T.fieldTitle;
+    const descInput = element("textarea", "waxa-assets-textarea");
+    descInput.rows = 4;
+    descInput.value = metaText(asset, DESCRIPTION_META);
+    descInput.placeholder = T.fieldDescription;
     const textarea = element("textarea", "waxa-assets-textarea");
-    textarea.rows = 5;
+    textarea.rows = 3;
     textarea.value = original.join(", ");
     textarea.placeholder = T.tagPlaceholder;
+
     body.append(
-        textarea,
-        element("p", "waxa-assets-hint", T.tagHint),
+        editorField(T.fieldTitle, titleInput),
+        editorField(T.fieldDescription, descInput),
+        editorField(T.fieldTags, textarea, T.tagHint),
+        element("p", "waxa-assets-hint", T.editorHint),
     );
 
     const status = element("div", "waxa-assets-status");
@@ -980,6 +1042,19 @@ async function openTagEditor(assetId) {
         const added = next.filter((tag) => !original.includes(tag));
         const removed = original.filter((tag) => !next.includes(tag));
         try {
+            const metadata = { ...(asset.user_metadata || {}) };
+            const title = titleInput.value.trim();
+            const description = descInput.value.trim();
+            if (title) metadata[TITLE_META] = title;
+            else delete metadata[TITLE_META];
+            if (description) metadata[DESCRIPTION_META] = description;
+            else delete metadata[DESCRIPTION_META];
+            await apiJson(`/assets/${encodeURIComponent(assetId)}`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ user_metadata: metadata }),
+            });
+
             if (added.length) {
                 await apiJson(`/assets/${encodeURIComponent(assetId)}/tags`, {
                     method: "POST",
@@ -1002,6 +1077,9 @@ async function openTagEditor(assetId) {
             await loadAsset(assetId, true);
             closeTagDialog();
             if (state.results) await state.results.reload();
+            // The lightbox panel shows the same three fields; repaint it so the
+            // edit is visible without closing and reopening the photo.
+            if (state.lightboxRefresh) state.lightboxRefresh();
             if (protectedTags.length) {
                 toast(
                     "warning",
@@ -1245,8 +1323,25 @@ async function exportWorkflow(asset) {
     toast("success", T.menuExportWorkflow, link.download);
 }
 
-async function deleteAsset(asset, current, deleteFile = false) {
-    if (!window.confirm(deleteFile ? T.deleteFileConfirm : T.deleteConfirm)) return;
+/**
+ * What the Civitai module needs from one asset. Title, description and tags
+ * come from the manager's own fields whenever they are filled in, so a post
+ * rarely has to be typed twice.
+ */
+function publishDescriptor(asset) {
+    const fallbackTitle = String(asset?.name || "").replace(/\.[^.]+$/, "");
+    return {
+        filename: asset?.filename,
+        type: asset?.source,
+        subfolder: asset?.subfolder || "",
+        title: metaText(asset, TITLE_META).trim() || fallbackTitle,
+        description: metaText(asset, DESCRIPTION_META).trim(),
+        tags: assetTags(asset),
+    };
+}
+
+async function deleteAsset(asset, current, deleteFile = false, options = {}) {
+    if (!window.confirm(deleteFile ? T.deleteFileConfirm : T.deleteConfirm)) return false;
     try {
         const result = await apiJson("/waxa/assets/delete", {
             method: "POST",
@@ -1268,11 +1363,16 @@ async function deleteAsset(asset, current, deleteFile = false) {
                 toast("success", T.deleteDone, asset.name || "");
             }
         } else {
-            toast("success", T.deleteDone, asset.name || "");
+            toast("success", deleteFile ? T.deleteDone : T.archived, asset.name || "");
         }
-        void current?.reload?.(true);
+        if (options.closeLightbox) closeLightbox();
+        // From the lightbox the page should stay put; everywhere else a reset
+        // keeps the pager honest after a removal.
+        void current?.reload?.(options.reset === false ? false : true);
+        return true;
     } catch (error) {
         toast("error", T.menuDelete, error.message || String(error));
+        return false;
     }
 }
 
@@ -1435,9 +1535,153 @@ function toggleSelection(current, index, event) {
     paintSelection(current);
 }
 
+const MARQUEE_MIN_DRAG = 5;
+
+/**
+ * Rubber-band selection over the grid, with Windows Explorer's modifiers:
+ * a plain drag replaces the selection, Shift adds, Ctrl toggles, Alt replaces
+ * (kept because that is what the hand expects there).
+ *
+ * The band lives in client coordinates on document.body, so scrolling under
+ * the pointer cannot desynchronise it from the tiles' own client rects.
+ */
+function startMarquee(current, event) {
+    if (event.button !== 0) return;
+    const target = event.target;
+    if (
+        target?.closest(
+            "button, a, input, select, textarea, label, .waxa-assets-check",
+        )
+    ) {
+        return;
+    }
+    const base = new Set(current.selected);
+    const mode =
+        event.ctrlKey || event.metaKey
+            ? "toggle"
+            : event.shiftKey
+              ? "add"
+              : "replace";
+    const origin = { x: event.clientX, y: event.clientY };
+    let band = null;
+    let active = false;
+
+    const finish = (ev) => {
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", finish, true);
+        window.removeEventListener("pointercancel", finish, true);
+        band?.remove();
+        if (!active || ev?.type === "pointercancel") return;
+        // The click that ends a drag must not open the lightbox.
+        const swallow = (clickEvent) => {
+            clickEvent.stopPropagation();
+            clickEvent.preventDefault();
+        };
+        window.addEventListener("click", swallow, true);
+        window.setTimeout(
+            () => window.removeEventListener("click", swallow, true),
+            120,
+        );
+    };
+
+    const move = (ev) => {
+        const rect = {
+            left: Math.min(origin.x, ev.clientX),
+            top: Math.min(origin.y, ev.clientY),
+            right: Math.max(origin.x, ev.clientX),
+            bottom: Math.max(origin.y, ev.clientY),
+        };
+        if (!active) {
+            if (
+                rect.right - rect.left < MARQUEE_MIN_DRAG &&
+                rect.bottom - rect.top < MARQUEE_MIN_DRAG
+            ) {
+                return;
+            }
+            active = true;
+            band = element("div", "waxa-assets-marquee");
+            document.body.append(band);
+        }
+        band.style.left = `${rect.left}px`;
+        band.style.top = `${rect.top}px`;
+        band.style.width = `${rect.right - rect.left}px`;
+        band.style.height = `${rect.bottom - rect.top}px`;
+
+        const next = new Set(base);
+        for (const tile of current.grid.children) {
+            const box = tile.getBoundingClientRect();
+            const hit =
+                box.left < rect.right &&
+                box.right > rect.left &&
+                box.top < rect.bottom &&
+                box.bottom > rect.top;
+            if (!hit) continue;
+            const id = tile.dataset.assetId;
+            if (mode === "toggle") {
+                if (base.has(id)) next.delete(id);
+                else next.add(id);
+            } else {
+                next.add(id);
+            }
+        }
+        current.selected = next;
+        paintSelection(current);
+    };
+
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", finish, true);
+    window.addEventListener("pointercancel", finish, true);
+}
+
 // ----------------------------------------------------------------------- lightbox
 
+/** Title / description / tags, shown above the generation data. */
+function assetInfoBlock(asset, onEdit) {
+    const section = element("section", "waxa-assets-info");
+    const head = element("div", "waxa-assets-gen-head");
+    head.append(element("h4", "", T.assetInfo));
+    const editButton = element("button", "waxa-assets-gen-copy", T.edit);
+    editButton.type = "button";
+    editButton.addEventListener("click", onEdit);
+    head.append(editButton);
+    section.append(head);
+
+    for (const [label, value] of [
+        [T.fieldTitle, metaText(asset, TITLE_META).trim()],
+        [T.fieldDescription, metaText(asset, DESCRIPTION_META).trim()],
+    ]) {
+        const row = element("div", "waxa-assets-info-row");
+        row.append(element("span", "waxa-assets-info-label", label));
+        row.append(
+            element(
+                "span",
+                value
+                    ? "waxa-assets-info-value"
+                    : "waxa-assets-info-value is-empty",
+                value || T.notSetValue,
+            ),
+        );
+        section.append(row);
+    }
+
+    const tagRow = element("div", "waxa-assets-info-row");
+    tagRow.append(element("span", "waxa-assets-info-label", T.fieldTags));
+    const tagWrap = element("div", "waxa-assets-info-tags");
+    const tags = assetTags(asset);
+    if (tags.length) {
+        for (const tag of tags) {
+            tagWrap.append(element("span", "waxa-assets-badge", tag));
+        }
+    } else {
+        tagWrap.append(element("span", "waxa-assets-info-value is-empty", T.notSetValue));
+    }
+    tagRow.append(tagWrap);
+    section.append(tagRow);
+    return section;
+}
+
 function closeLightbox() {
+    state.lightboxRefresh = null;
     if (!state.lightbox) return;
     document.removeEventListener("keydown", state.lightbox.onKey, true);
     state.lightbox.overlay.remove();
@@ -1512,7 +1756,10 @@ function metaSection(title, text, copyable = true) {
 
 async function paintLightboxInfo(box, asset, token, isCurrent) {
     box.replaceChildren(element("div", "waxa-assets-gen-loading", T.genLoading));
-    const meta = await loadAssetMeta(asset.id);
+    const [meta, full] = await Promise.all([
+        loadAssetMeta(asset.id),
+        loadAsset(asset.id),
+    ]);
     if (!isCurrent(token) || !box.isConnected) return;
 
     const usable =
@@ -1524,6 +1771,15 @@ async function paintLightboxInfo(box, asset, token, isCurrent) {
         Boolean(meta?.params?.fps);
 
     box.replaceChildren();
+    // The editor writes into the asset, so the panel has to be able to ask for
+    // a repaint once the dialog closes.
+    state.lightboxRefresh = () => {
+        void paintLightboxInfo(box, asset, token, isCurrent);
+    };
+    box.append(
+        assetInfoBlock(full || asset, () => void openTagEditor(asset.id)),
+    );
+
     const titlebar = element("div", "waxa-assets-gen-titlebar");
     titlebar.append(element("h3", "", T.genTitle));
     const copyAll = element("button", "waxa-assets-gen-copy", T.genCopyAll);
@@ -1615,7 +1871,12 @@ function openLightbox(current, index) {
     close.type = "button";
     close.setAttribute("aria-label", T.close);
     const foot = element("div", "waxa-assets-lightbox-bar");
-    foot.append(title, counter, original);
+    foot.append(
+        title,
+        counter,
+        original,
+        element("span", "waxa-assets-lightbox-keys", T.lightboxKeys),
+    );
 
     let token = 0;
     const isCurrent = (value) => value === token;
@@ -1655,11 +1916,7 @@ function openLightbox(current, index) {
         original.hidden = !url;
         prev.disabled = position <= 0;
         next.disabled = position >= current.items.length - 1;
-        if (asset.kind === "image" || asset.kind === "video") {
-            void paintLightboxInfo(info, asset, token, isCurrent);
-        } else {
-            info.replaceChildren();
-        }
+        void paintLightboxInfo(info, asset, token, isCurrent);
     };
 
     const step = (delta) => {
@@ -1678,15 +1935,86 @@ function openLightbox(current, index) {
         if (event.key === "Escape") {
             event.preventDefault();
             event.stopImmediatePropagation();
-            closeLightbox();
-        } else if (event.key === "ArrowLeft") {
+            // The editor holds its own Escape handling.
+            if (!state.tagDialog) closeLightbox();
+            return;
+        }
+        // Never steal keys from the editor dialog or from anything typed into.
+        const node = event.target;
+        if (state.tagDialog) return;
+        if (
+            node &&
+            (node.tagName === "INPUT" ||
+                node.tagName === "TEXTAREA" ||
+                node.tagName === "SELECT" ||
+                node.isContentEditable)
+        ) {
+            return;
+        }
+        if (event.key === "ArrowLeft") {
             event.preventDefault();
             event.stopImmediatePropagation();
             step(-1);
-        } else if (event.key === "ArrowRight") {
+            return;
+        }
+        if (event.key === "ArrowRight") {
             event.preventDefault();
             event.stopImmediatePropagation();
             step(1);
+            return;
+        }
+        // Everything below is a plain key, no modifier chords (Ctrl+D must stay
+        // a bookmark, Cmd+P a print dialog).
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        const active = current.items[position];
+        if (!active) return;
+
+        if (/^[0-5]$/.test(event.key)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            void changeRating(active.id, Number(event.key));
+            return;
+        }
+        const key = event.key.toLowerCase();
+        if (key === "d" || event.key === "Delete" || event.key === "Backspace") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            void deleteAsset(active, current, true, {
+                closeLightbox: true,
+                reset: false,
+            });
+            return;
+        }
+        if (key === "a") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            void deleteAsset(active, current, false, {
+                closeLightbox: true,
+                reset: false,
+            });
+            return;
+        }
+        if (key === "e") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            void openTagEditor(active.id);
+            return;
+        }
+        if (key === "p") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            const civitai = window.waxaCivitai;
+            if (!civitai) {
+                toast("warning", T.menuPublish, T.publishMissing);
+                return;
+            }
+            void (async () => {
+                const full = (await loadAsset(active.id)) || active;
+                // The publish dialog paints below the lightbox, so step out of
+                // it first instead of stacking two overlays.
+                closeLightbox();
+                civitai.open(publishDescriptor(full));
+            })();
         }
     };
     document.addEventListener("keydown", onKey, true);
@@ -1881,12 +2209,7 @@ function openCardMenu(event, current, index, tile) {
         ["output", "input", "temp"].includes(asset.source);
     if (civitai && publishable) {
         separator();
-        const descriptor = {
-            filename: asset.filename,
-            type: asset.source,
-            subfolder: asset.subfolder || "",
-            title: String(asset.name || "").replace(/\.[^.]+$/, ""),
-        };
+        const descriptor = publishDescriptor(asset);
         add(T.menuPublish, () => civitai.open(descriptor));
         add(T.menuQuickPublish, () => civitai.quick(descriptor));
     }
@@ -2614,6 +2937,8 @@ async function openResults(options = {}) {
         }
     });
     refresh.addEventListener("click", () => void current.fetchPage(current.page));
+    const onMarqueeDown = (event) => startMarquee(current, event);
+    scroll.addEventListener("pointerdown", onMarqueeDown);
     prevBtn.addEventListener("click", () => goToPage(current.page - 1));
     nextBtn.addEventListener("click", () => goToPage(current.page + 1));
     pageInput.addEventListener("keydown", (event) => {
@@ -2640,6 +2965,7 @@ async function openResults(options = {}) {
     document.addEventListener("pointerdown", onDocDown, true);
     current.cleanup = () => {
         document.removeEventListener("pointerdown", onDocDown, true);
+        scroll.removeEventListener("pointerdown", onMarqueeDown);
         resizeObserver.disconnect();
         gridObserver.disconnect();
         if (current.masonryFrame) cancelAnimationFrame(current.masonryFrame);

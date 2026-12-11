@@ -93,6 +93,14 @@
 
 /* ---------- modal shell ---------- */
 
+/* One accent for the whole surface (stars, selection, batch bar). Declared on
+   :root because the lightbox and the marquee are appended to <body>, outside
+   the dialog that would otherwise carry the variable. */
+:root {
+    --waxa-accent: var(--p-primary-color, #5b9dff);
+    --waxa-accent-strong: color-mix(in srgb, var(--waxa-accent) 74%, #0b1a33);
+}
+
 .waxa-assets-backdrop {
     position: fixed;
     inset: 0;
@@ -306,16 +314,18 @@
     gap: 6px;
 }
 
-/* Batch bar: only rendered while something is selected. Wraps freely because
-   the buttons are few and a second row is cheaper than a clipped control. */
+/* Batch bar: only rendered while something is selected. Accent-coloured and
+   centered so it reads as a mode change, not another row of the toolbar. */
 .waxa-assets-batchbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    padding: 8px 20px;
+    justify-content: center;
+    gap: 10px;
+    padding: 9px 20px;
     border-bottom: 1px solid var(--border-color, #3c3c3c);
-    background: var(--comfy-menu-bg, #202020);
+    background: var(--waxa-accent-strong, #2f6ee0);
+    color: #fff;
 }
 
 .waxa-assets-batchbar[hidden] {
@@ -325,8 +335,30 @@
 .waxa-assets-batchcount {
     font-size: 13px;
     font-weight: 600;
-    color: var(--p-primary-color, #5b9dff);
+    color: #fff;
     white-space: nowrap;
+}
+
+.waxa-assets-batchbar .waxa-assets-chip,
+.waxa-assets-batchbar .waxa-assets-select {
+    border-color: rgb(255 255 255 / 0.32);
+    background: rgb(0 0 0 / 0.18);
+    color: #fff;
+}
+
+.waxa-assets-batchbar .waxa-assets-chip:hover,
+.waxa-assets-batchbar .waxa-assets-select:hover {
+    background: rgb(255 255 255 / 0.2);
+}
+
+.waxa-assets-batchbar .waxa-assets-select option {
+    background: #26303d;
+    color: #f2f5fa;
+}
+
+.waxa-assets-batchbar .waxa-assets-chip.danger {
+    border-color: rgb(255 190 190 / 0.6);
+    color: #ffdada;
 }
 
 .waxa-assets-batchgroup {
@@ -339,14 +371,13 @@
     height: 28px;
     min-width: 150px;
     flex: 0 1 200px;
+    border-color: rgb(255 255 255 / 0.32);
+    background: rgb(0 0 0 / 0.18);
+    color: #fff;
 }
 
-.waxa-assets-chip.danger {
-    color: #ff8f8f;
-}
-
-.waxa-assets-chip.danger:hover {
-    background: rgb(255 90 90 / 0.16);
+.waxa-assets-batchgroup .waxa-assets-input::placeholder {
+    color: rgb(255 255 255 / 0.6);
 }
 
 .waxa-assets-input {
@@ -1251,7 +1282,86 @@
     text-decoration: underline;
 }
 
+/* Keyboard hints ride on the right of the lightbox bar. */
+.waxa-assets-lightbox-keys {
+    margin-left: auto;
+    color: rgb(255 255 255 / 0.45);
+    white-space: nowrap;
+}
+
+/* ---------- asset info (title / description / tags) ---------- */
+
+.waxa-assets-info {
+    padding-bottom: 14px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--border-color, #3c3c3c);
+}
+
+.waxa-assets-info-row {
+    display: flex;
+    gap: 10px;
+    margin-top: 8px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.waxa-assets-info-label {
+    flex: 0 0 56px;
+    color: var(--descrip-text, #9a9a9a);
+}
+
+.waxa-assets-info-value {
+    flex: 1;
+    min-width: 0;
+    color: var(--input-text, #e8e8e8);
+    word-break: break-word;
+    white-space: pre-wrap;
+}
+
+.waxa-assets-info-value.is-empty {
+    color: var(--descrip-text, #7a7a7a);
+    font-style: italic;
+}
+
+.waxa-assets-info-tags {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-width: 0;
+}
+
+/* Editor dialog fields. */
+.waxa-assets-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+.waxa-assets-field-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--descrip-text, #b8b8b8);
+}
+
+/* Rubber band for drag selection. */
+.waxa-assets-marquee {
+    position: fixed;
+    z-index: 100001;
+    pointer-events: none;
+    border: 1px solid var(--waxa-accent, #5b9dff);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--waxa-accent, #5b9dff) 18%, transparent);
+}
+
 /* ---------- card context menu ---------- */
+
+/* The asset editor can be opened from the lightbox (z-index 100001), so it has
+   to sit above every other manager layer. */
+.waxa-assets-backdrop.waxa-assets-elevated {
+    z-index: 100003;
+}
 
 .waxa-assets-menu {
     position: fixed;

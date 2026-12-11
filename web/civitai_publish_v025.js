@@ -31,7 +31,7 @@ const api = {
 const EXTENSION_NAME = "Waxa.CivitaiPublish";
 const API_BASE = "/waxa/civitai";
 const MENU_MARK = "waxaCivitai";
-const PLUGIN_VERSION = "0.3.4";
+const PLUGIN_VERSION = "0.3.5";
 
 const STRINGS = {
     zh: {
@@ -665,7 +665,10 @@ async function quickPublish(asset) {
                     type: asset.type,
                     subfolder: asset.subfolder,
                     title: asset.title || "",
-                    tags: settings.default_tags || [],
+                    detail: asset.description || "",
+                    tags: Array.isArray(asset.tags) && asset.tags.length
+                        ? asset.tags
+                        : settings.default_tags || [],
                     publish: settings.publish_immediately !== false,
                     embed_metadata: settings.embed_metadata !== false,
                     embed_prompt: settings.embed_prompt !== false,
@@ -841,10 +844,17 @@ async function openPublishDialog(asset) {
 
     const detailInput = element("textarea", "waxa-civitai-input waxa-civitai-textarea");
     detailInput.rows = 4;
+    // The asset manager stores a description per asset; use it instead of
+    // asking for the same text again.
+    detailInput.value = asset.description || "";
     body.append(field(T.detail, detailInput, T.optional));
 
     const tagsInput = element("input", "waxa-civitai-input");
-    tagsInput.value = (state.settings.default_tags || []).join(", ");
+    // Per-asset tags (minus the manager's rating tags) win over the defaults.
+    const presetTags = Array.isArray(asset.tags) && asset.tags.length
+        ? asset.tags
+        : state.settings.default_tags || [];
+    tagsInput.value = presetTags.join(", ");
     body.append(field(T.tags, tagsInput, T.tagsHint));
 
     const options = element("div", "waxa-civitai-options");
