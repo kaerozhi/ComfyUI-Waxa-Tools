@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.6";
+const PLUGIN_VERSION = "0.6.7";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -2994,6 +2994,9 @@ function openLightbox(current, index) {
             image.alt = asset.name || "";
             stage.append(image);
         }
+        // Flipping away while enlarged used to keep the old horizontal offset,
+        // so the next picture opened already scrolled to its right end.
+        stage.scrollLeft = 0;
         detailName.textContent = asset.name || "";
         detailName.title = asset.name || "";
         counter.textContent = T.lightboxOf
@@ -3027,11 +3030,14 @@ function openLightbox(current, index) {
     // A phone has no arrow keys: a horizontal swipe does the same job. Vertical
     // drags are left alone so the info panel can still be scrolled with a thumb.
     let touchStart = null;
+    let touchScroll = 0;
+    let lastSwipeAt = 0;
     overlay.addEventListener(
         "touchstart",
         (event) => {
             const touch = event.changedTouches[0];
             touchStart = { x: touch.clientX, y: touch.clientY };
+            touchScroll = stage.scrollLeft;
         },
         { passive: true },
     );
@@ -3046,13 +3052,57 @@ function openLightbox(current, index) {
             if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
             // Native controls keep their own drag gestures.
             if (event.target.closest?.("video[controls], audio[controls]")) return;
+            /*
+             * Enlarged, a 2.33:1 frame is three times wider than the screen: a
+             * sideways drag there walks along the picture, and pages are only
+             * flipped once it has run out (same rule as the desktop wheel).
+             * That keeps detail readable without a second mode to explain.
+             */
+            const wide = stage.scrollWidth > stage.clientWidth + 4;
+            if (wide) {
+                const panned = Math.abs(stage.scrollLeft - touchScroll) > 2;
+                const atStart = stage.scrollLeft <= 2;
+                const atEnd =
+                    stage.scrollLeft + stage.clientWidth >= stage.scrollWidth - 2;
+                const forward = dx < 0;
+                if (panned || (forward ? !atEnd : !atStart)) return;
+            }
+            lastSwipeAt = Date.now();
             step(dx < 0 ? 1 : -1);
         },
         { passive: true },
     );
     close.addEventListener("click", closeLightbox);
+
+    /*
+     * Phone: the panel is stacked under the picture, which leaves the picture a
+     * strip of a screen. Tapping the picture folds the panel down to its head
+     * row — file name and counter stay visible, so it reads as "there is more
+     * down here", not as "it is gone". Tapping again, or tapping that head,
+     * brings the full panel back. Paging by swipe keeps working in both states.
+     */
+    const stacked = window.matchMedia("(max-width: 900px)");
+    const canZoom = (target) => target === stage || target?.tagName === "IMG";
     overlay.addEventListener("click", (event) => {
-        if (event.target === overlay) closeLightbox();
+        if (event.target === overlay) {
+            closeLightbox();
+            return;
+        }
+        if (!stacked.matches) return;
+        // A finger that swiped is not a finger that tapped.
+        if (Date.now() - lastSwipeAt < 350) return;
+        const target = event.target;
+        // Video and audio keep their own tap targets (play, scrub).
+        if (target?.closest?.("video, audio")) return;
+        if (body.classList.contains("is-zoomed")) {
+            const onControl = target?.closest?.("button, a, input, select");
+            if (onControl) return;
+            if (canZoom(target) || info.contains(target)) {
+                body.classList.remove("is-zoomed");
+            }
+            return;
+        }
+        if (canZoom(target)) body.classList.add("is-zoomed");
     });
     const onKey = (event) => {
         if (event.key === "Escape") {
