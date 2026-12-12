@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.11";
+const PLUGIN_VERSION = "0.6.12";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -1366,43 +1366,112 @@ function viewSay(current, kind, text) {
     if (kind === "error") console.warn("[waxa-assets]", text);
 }
 
-/** Group the selection into one set: oldest take first, newest becomes main. */
+/**
+ * Bring the selection into one set: oldest take first, newest becomes main.
+ *
+ * A selection is not just loose files. The grid shows one tile per set, so
+ * picking a "multi-take" tile plus a lone image means "add this image to that
+ * set", and picking two such tiles means "unite these two sets". Both cases are
+ * one question — what should the group contain afterwards — so the members are
+ * collected first and only then numbered. Relabelling just what was clicked
+ * would leave the untouched takes of the old set pointing at a set of one.
+ */
 async function joinVersionSet(current) {
     const ids = [...current.selected];
     if (ids.length < 2) {
         viewSay(current, "error", T.versionNeedTwo);
         return;
     }
-    let assets = [];
+    let picked = [];
     try {
-        assets = (await Promise.all(ids.map((id) => loadAsset(id, true)))).filter(Boolean);
+        picked = (await Promise.all(ids.map((id) => loadAsset(id, true)))).filter(Boolean);
     } catch (error) {
         viewSay(current, "error", error.message || String(error));
         return;
     }
-    if (assets.length < 2) {
+    if (picked.length < 2) {
         viewSay(current, "error", T.failed);
         return;
     }
-    if (new Set(assets.map(assetKindOf)).size > 1) {
+    if (new Set(picked.map(assetKindOf)).size > 1) {
         viewSay(current, "error", T.versionMixed);
         return;
     }
 
-    // Joining always relabels the group it creates, so "newest take wins" holds
-    // without having to reason about whatever the old sets looked like. Members
-    // left behind keep their indexes; a gap is a label, not a position.
-    const set = `vs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const ordered = [...assets].sort((a, b) =>
+    // Every set the selection touches, and every member of those sets. One
+    // member is enough to ask for the rest.
+    const setIds = new Set();
+    for (const asset of picked) {
+        const info = versionOf(asset);
+        if (info) setIds.add(info.set);
+    }
+    const involved = new Map(picked.map((asset) => [asset.id, asset]));
+    // A hand-picked main survives a fold-in: adding a newer take should not
+    // silently demote the version someone decided was the good one. Uniting two
+    // sets has two candidates and no answer, so that case falls back to newest.
+    let keepMain = null;
+    const single = setIds.size === 1;
+    for (const setId of setIds) {
+        const anchor = picked.find((asset) => versionOf(asset)?.set === setId);
+        let rows = [];
+        try {
+            const payload = await apiJson(
+                `/waxa/assets/versions?id=${encodeURIComponent(anchor.id)}`,
+            );
+            rows = payload?.versions || [];
+        } catch {
+            rows = [];
+        }
+        for (const row of rows) {
+            if (!involved.has(row.id)) involved.set(row.id, null);
+            if (single && row.version?.main) keepMain = row.id;
+        }
+    }
+
+    // The rows above are previews; writing metadata needs the full records.
+    const missing = [...involved.entries()].filter(([, asset]) => !asset).map(([id]) => id);
+    if (missing.length) {
+        try {
+            const loaded = await Promise.all(missing.map((id) => loadAsset(id, true)));
+            for (const asset of loaded) {
+                if (asset) involved.set(asset.id, asset);
+            }
+        } catch (error) {
+            viewSay(current, "error", error.message || String(error));
+            return;
+        }
+    }
+    const members = [...involved.values()].filter(Boolean);
+    if (new Set(members.map(assetKindOf)).size > 1) {
+        viewSay(current, "error", T.versionMixed);
+        return;
+    }
+
+    /*
+     * Folding into an existing set keeps its id, so nothing that already refers
+     * to the group has to be told it moved. Uniting two sets keeps the older
+     * one's id for the same reason; only a brand-new group gets a fresh id.
+     */
+    const ordered = [...members].sort((a, b) =>
         String(a.created_at || "").localeCompare(String(b.created_at || "")),
     );
+    const target = (() => {
+        for (const asset of ordered) {
+            const info = versionOf(asset);
+            if (info) return info.set;
+        }
+        return `vs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    })();
+
     let written = 0;
+    const mainId =
+        keepMain && involved.has(keepMain) ? keepMain : ordered[ordered.length - 1]?.id;
     for (const [index, asset] of ordered.entries()) {
         const metadata = { ...(asset.user_metadata || {}) };
         metadata[VERSION_META] = {
-            set,
+            set: target,
             index: index + 1,
-            main: index === ordered.length - 1,
+            main: asset.id === mainId,
         };
         try {
             await putAssetMetadata(asset.id, metadata);
