@@ -65,3 +65,10 @@ try:
     from . import stitch  # noqa: F401  (import registers the HTTP routes)
 except Exception as error:  # noqa: BLE001 - pack-level guard
     print(f"[waxa-tools] Video stitch routes unavailable: {error}")
+
+# Projects keep their own tree next to the user directory; nothing here touches
+# the asset database, so a broken project file costs nothing but the project.
+try:
+    from . import projects  # noqa: F401  (import registers the HTTP routes)
+except Exception as error:  # noqa: BLE001 - pack-level guard
+    print(f"[waxa-tools] Project routes unavailable: {error}")
