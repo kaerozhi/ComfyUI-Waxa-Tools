@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.8";
+const PLUGIN_VERSION = "0.6.9";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -4596,6 +4596,10 @@ async function openResults(options = {}) {
             void batchDelete(current, true);
         }),
     );
+
+    // makeDropdown starts hidden and nobody unhides it later: quick is shown by
+    // paintSelection, publish below, and this one is never conditional at all.
+    files.wrap.hidden = false;
 
     const batchClear = element("button", "waxa-assets-chip", T.batchClear);
     batchClear.type = "button";
