@@ -1,5 +1,7 @@
 # ComfyUI Waxa Tools
 
+中文 | [English](README.en.md)
+
 给 ComfyUI 补上「出图之后」的那一段：一个能翻全库、能打分打标签、能批量收拾、能一键发到 Civitai 或本机 [PicList](https://github.com/Kuingsmile/piclist) 图床的资产管理器，外加一个把模型名变成规范保存路径的小节点。
 
 ![资产管理器](docs/shots/02-grid.jpg)
