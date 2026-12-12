@@ -551,6 +551,20 @@ def _build_where(query: dict[str, str]) -> tuple[list[str], list[Any]]:
         )
         params.append(tag)
 
+    # A version set is one file at different points in time. Showing every
+    # member by default turns one idea into five almost identical tiles, so the
+    # grid asks for the main one unless the user is explicitly comparing.
+    version = (query.get("version") or "all").lower()
+    if version == "main":
+        where.append(
+            "(not json_valid(a.user_metadata) "
+            "or json_extract(a.user_metadata, '$.waxa_version.main') is null "
+            "or json_extract(a.user_metadata, '$.waxa_version.main') != 0)"
+        )
+    elif version and version not in {"all", "any"}:
+        where.append("json_extract(a.user_metadata, '$.waxa_version.set') = ?")
+        params.append(version)
+
     text = (query.get("q") or "").strip()
     if text:
         pattern = f"%{_escape_like(text)}%"
@@ -825,11 +839,98 @@ def _row_to_item(row: sqlite3.Row, has_index: bool) -> dict[str, Any]:
         "tags": tags,
         "preview_url": preview,
         "has_metadata": bool(row["has_meta"]),
+        "version": _version_info(metadata),
     }
     if has_index and "has_workflow" in keys:
         item["has_workflow"] = bool(row["has_workflow"])
         item["has_prompt"] = bool(row["has_prompt"])
     return item
+
+
+def _version_info(metadata: Any) -> dict[str, Any] | None:
+    """The version set an asset belongs to, as the grid and the editor need it.
+
+    ``waxa_version`` is ``{"set": id, "index": 3, "main": true}``: the id names
+    the set, the index is its position in it, and ``main`` marks the one a
+    project pulls by default. Anything malformed reads as "no version", so a
+    hand-edited library cannot break the list.
+    """
+    if not isinstance(metadata, dict):
+        return None
+    raw = metadata.get("waxa_version")
+    if not isinstance(raw, dict):
+        return None
+    set_id = str(raw.get("set") or "").strip()
+    if not set_id:
+        return None
+    try:
+        index = int(raw.get("index") or 0)
+    except (TypeError, ValueError):
+        index = 0
+    return {"set": set_id, "index": index, "main": bool(raw.get("main"))}
+
+
+def _versions_sync(asset_id: str) -> dict[str, Any]:
+    """Every member of one asset's version set, oldest first.
+
+    The grid only shows the main member, so this is how a caller learns what
+    else exists: the detail page draws them as a strip, and the project editor
+    will offer them as the takes a clip can point at.
+    """
+    db_path = _assets_db_path()
+    if not os.path.exists(db_path) or not asset_id:
+        return {"set": None, "versions": []}
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15)
+    con.row_factory = sqlite3.Row
+    try:
+        # The hidden-duplicate clause needs its temp table; without duplicates
+        # there is no table and no clause to add.
+        dupe = f"and {_dupe_clause('a.id')}" if _prepare_dupes(con) else ""
+        row = con.execute(
+            f"select a.user_metadata from assets a where a.id = ? {dupe}",
+            (asset_id,),
+        ).fetchone()
+        if row is None:
+            return {"set": None, "versions": []}
+        try:
+            metadata = json.loads(row["user_metadata"] or "{}") or {}
+        except (TypeError, ValueError):
+            metadata = {}
+        version = _version_info(metadata)
+        if version is None:
+            return {"set": None, "versions": []}
+        rows = con.execute(
+            "select a.id, a.name, a.created_at, a.user_metadata, a.mime_type, "
+            "ac.path, ac.size_bytes "
+            "from assets a join asset_contents ac on ac.id = a.content_id "
+            "where json_extract(a.user_metadata, '$.waxa_version.set') = ? "
+            f"{dupe}",
+            (version["set"],),
+        ).fetchall()
+    finally:
+        con.close()
+
+    versions = []
+    for item in rows:
+        try:
+            item_meta = json.loads(item["user_metadata"] or "{}") or {}
+        except (TypeError, ValueError):
+            item_meta = {}
+        info = _version_info(item_meta) or {"set": version["set"], "index": 0, "main": False}
+        path = item["path"] or ""
+        versions.append(
+            {
+                "id": item["id"],
+                "name": item["name"],
+                "created_at": item["created_at"],
+                "kind": _media_kind(path, item["mime_type"] or ""),
+                "size": item["size_bytes"],
+                "preview_url": _preview_url(item["id"], path, item["mime_type"] or ""),
+                "version": info,
+            }
+        )
+    versions.sort(key=lambda row: (row["version"]["index"], row["created_at"] or ""))
+    return {"set": version["set"], "versions": versions}
 
 
 def _split_root(path: str) -> tuple[str, str]:
@@ -1954,6 +2055,17 @@ async def asset_download(request: web.Request) -> web.Response:
     return response
 
 
+async def asset_versions(request: web.Request) -> web.Response:
+    asset_id = request.query.get("id") or ""
+    if not asset_id:
+        return web.json_response({"error": "id_required"}, status=400)
+    try:
+        payload = await asyncio.to_thread(_versions_sync, asset_id)
+    except Exception as error:  # noqa: BLE001 - a strip is not worth a 500
+        return web.json_response({"set": None, "versions": [], "error": str(error)})
+    return web.json_response(payload, headers={"Cache-Control": "no-store"})
+
+
 async def asset_duplicates(_request: web.Request) -> web.Response:
     """How many records the merge would fold in; cheap enough to poll."""
     try:
@@ -2082,6 +2194,7 @@ def register_routes() -> None:
     routes.post("/waxa/assets/delete")(asset_delete)
     routes.post("/waxa/assets/move")(asset_move)
     routes.get("/waxa/assets/download")(asset_download)
+    routes.get("/waxa/assets/versions")(asset_versions)
     routes.get("/waxa/assets/duplicates")(asset_duplicates)
     routes.post("/waxa/assets/duplicates/merge")(asset_merge_duplicates)
     routes.get("/waxa/assets/folders")(asset_folders)

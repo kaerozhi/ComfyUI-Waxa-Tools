@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.9";
+const PLUGIN_VERSION = "0.6.10";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -108,6 +108,22 @@ const STRINGS = {
         dupMerged: "已合并",
         dupRetired: "条记录，回收",
         dupContents: "条内容行",
+        versionMenu: "版本…",
+        versionJoin: "加入版本集",
+        versionLeave: "移出版本",
+        versionMixed: "只有同类型资产才能放进同一个版本集",
+        versionNeedTwo: "至少选两个才能建版本集",
+        versionJoined: "{n} 个资产已归为一组，最新的一版设为主版本",
+        versionLeft: "{n} 个资产已移出版本集",
+        versionLeaveMissing: "这条记录的版本信息读不到，刷新一下再试",
+        versionMain: "合并显示版本集",
+        versionMainHint: "同一组只显示主版本；关掉就能看到每一个 take",
+        versionMany: "多版本",
+        versionBadge: "v{n}",
+        versionStrip: "版本",
+        versionMakeMain: "设为主版本",
+        versionIsMain: "主版本",
+        versionSetNow: "已设为主版本",
         credsSaved: "已连接 · 修改凭据",
         credsMissing: "尚未连接 · 填写凭据",
         credsHint: "凭据保存后收在这一栏里，需要换 token 或地址时再展开。",
@@ -456,6 +472,21 @@ const STRINGS = {
         dupMerged: "Merged",
         dupRetired: "record(s), retired",
         dupContents: "content row(s)",
+        versionMenu: "Versions…",
+        versionJoin: "Group as versions",
+        versionLeave: "Remove from set",
+        versionMixed: "Only assets of one kind can share a version set",
+        versionNeedTwo: "Select at least two to start a version set",
+        versionJoined: "{n} assets grouped; the newest one is now the main version",
+        versionLeft: "{n} assets removed from their version set",
+        versionLeaveMissing: "This record's version could not be read; reload and try again",
+        versionMain: "Merge version sets",
+        versionMainHint: "One tile per set; switch off to see every take",
+        versionMany: "multi-take",
+        versionBadge: "v{n}",
+        versionStrip: "Versions",
+        versionMakeMain: "Make main",
+        versionIsMain: "Main",
         credsSaved: "Connected · edit",
         credsMissing: "Not connected · add credentials",
         credsHint: "Credentials fold away once saved; open this when you need a new token or URL.",
@@ -1270,6 +1301,195 @@ async function writeRating(assetId, nextRating) {
     if (nextRating > 0) asset.tags.push(`${RATING_PREFIX}${nextRating}`);
     state.cache.set(assetId, asset);
     return asset;
+}
+
+// ------------------------------------------------------------------- versions
+
+/**
+ * A version set is one idea at several points in time: ``waxa_version`` on each
+ * asset names the set, its index in it, and which member is the main one.
+ *
+ * The relationship lives in the assets' own metadata rather than in a table of
+ * its own, so a set follows its members through every other feature — rating,
+ * tags, filtering, moving, archiving — and ComfyUI's own panel can see it too.
+ * Writes go through the same ``PUT /assets/<id>`` path as ratings and titles.
+ */
+const VERSION_META = "waxa_version";
+
+async function putAssetMetadata(assetId, metadata) {
+    await apiJson(`/assets/${encodeURIComponent(assetId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_metadata: metadata }),
+    });
+    const cached = state.cache.get(assetId);
+    if (cached) cached.user_metadata = metadata;
+}
+
+function assetKindOf(asset) {
+    const mime = String(asset?.mime_type || "").toLowerCase();
+    for (const kind of ["video", "audio", "image"]) {
+        if (mime.startsWith(`${kind}/`)) return kind;
+    }
+    return asset?.kind || "";
+}
+
+function versionOf(asset) {
+    const raw = asset?.user_metadata?.[VERSION_META];
+    if (!raw || typeof raw !== "object" || !raw.set) return null;
+    return {
+        set: String(raw.set),
+        index: Number(raw.index) || 0,
+        main: Boolean(raw.main),
+    };
+}
+
+/** Group the selection into one set: oldest take first, newest becomes main. */
+async function joinVersionSet(current) {
+    const ids = [...current.selected];
+    if (ids.length < 2) {
+        say("error", T.versionNeedTwo);
+        return;
+    }
+    let assets = [];
+    try {
+        assets = (await Promise.all(ids.map((id) => loadAsset(id, true)))).filter(Boolean);
+    } catch (error) {
+        say("error", error.message || String(error));
+        return;
+    }
+    if (assets.length < 2) {
+        say("error", T.failed);
+        return;
+    }
+    if (new Set(assets.map(assetKindOf)).size > 1) {
+        say("error", T.versionMixed);
+        return;
+    }
+
+    // Joining always relabels the group it creates, so "newest take wins" holds
+    // without having to reason about whatever the old sets looked like. Members
+    // left behind keep their indexes; a gap is a label, not a position.
+    const set = `vs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const ordered = [...assets].sort((a, b) =>
+        String(a.created_at || "").localeCompare(String(b.created_at || "")),
+    );
+    let written = 0;
+    for (const [index, asset] of ordered.entries()) {
+        const metadata = { ...(asset.user_metadata || {}) };
+        metadata[VERSION_META] = {
+            set,
+            index: index + 1,
+            main: index === ordered.length - 1,
+        };
+        try {
+            await putAssetMetadata(asset.id, metadata);
+            written += 1;
+        } catch (error) {
+            say("error", error.message || String(error));
+            break;
+        }
+    }
+    if (written) say("success", T.versionJoined.replace("{n}", String(written)));
+    await refreshAfterVersionChange(current);
+}
+
+/** Detach the selection from its sets; the assets themselves stay put. */
+async function leaveVersionSet(current) {
+    const ids = [...current.selected];
+    let cleared = 0;
+    for (const id of ids) {
+        let asset = null;
+        try {
+            asset = await loadAsset(id, true);
+        } catch {
+            asset = null;
+        }
+        if (!asset || !versionOf(asset)) continue;
+        const metadata = { ...(asset.user_metadata || {}) };
+        delete metadata[VERSION_META];
+        try {
+            await putAssetMetadata(id, metadata);
+            cleared += 1;
+        } catch (error) {
+            say("error", error.message || String(error));
+            break;
+        }
+    }
+    if (cleared) say("success", T.versionLeft.replace("{n}", String(cleared)));
+    await refreshAfterVersionChange(current);
+}
+
+/**
+ * Take one asset out of its set, from the corner of its tile.
+ *
+ * The set must not be left without a main member: merged view hides everything
+ * but the main one, so removing the main take would make the whole set vanish
+ * from the grid. The newest remaining take takes over.
+ */
+async function removeFromVersionSet(assetId) {
+    let asset = null;
+    try {
+        asset = await loadAsset(assetId, true);
+    } catch {
+        asset = null;
+    }
+    const info = versionOf(asset);
+    if (!asset || !info) {
+        // The grid said "versioned" but the record disagrees: say so instead of
+        // doing nothing, because a silent × reads as a broken button.
+        say("error", T.versionLeaveMissing);
+        return;
+    }
+
+    let rows = [];
+    try {
+        const payload = await apiJson(
+            `/waxa/assets/versions?id=${encodeURIComponent(assetId)}`,
+        );
+        rows = payload?.versions || [];
+    } catch {
+        rows = [];
+    }
+
+    const metadata = { ...(asset.user_metadata || {}) };
+    delete metadata[VERSION_META];
+    try {
+        await putAssetMetadata(assetId, metadata);
+    } catch (error) {
+        say("error", error.message || String(error));
+        return;
+    }
+
+    if (info.main) {
+        const heir = rows
+            .filter((row) => row.id !== assetId && row.kind && row.version)
+            .sort((a, b) => b.version.index - a.version.index)[0];
+        if (heir) {
+            try {
+                const next = await loadAsset(heir.id, true);
+                const nextMeta = { ...(next?.user_metadata || {}) };
+                nextMeta[VERSION_META] = { ...versionOf(next), main: true };
+                await putAssetMetadata(heir.id, nextMeta);
+            } catch (error) {
+                say("error", error.message || String(error));
+            }
+        }
+    }
+
+    say("success", T.versionLeft.replace("{n}", "1"));
+    const active = state.results;
+    if (active?.fetchPage) await active.fetchPage(active.page);
+}
+
+async function refreshAfterVersionChange(current) {
+    current.selected.clear();
+    paintSelection(current);
+    try {
+        await current.fetchPage(current.page);
+    } catch (error) {
+        say("error", error.message || String(error));
+    }
 }
 
 async function changeRating(assetId, nextRating) {
@@ -2801,6 +3021,18 @@ function closeMoveDialog() {
         current.quickWrap.hidden = !usable;
         if (!usable) current.closeMenus?.();
     }
+    // Version grouping needs two takes of the same kind; detaching needs one
+    // that actually belongs to a set.
+    if (current.versionJoin) {
+        const chosen = [...current.selected]
+            .map((id) => current.items.find((asset) => asset.id === id))
+            .filter(Boolean);
+        const kinds = new Set(chosen.map((asset) => asset.kind));
+        const sameKind = chosen.length > 0 && kinds.size === 1;
+        current.versionJoin.disabled = !(sameKind && chosen.length >= 2);
+        current.versionJoin.title = sameKind ? "" : T.versionMixed;
+        current.versionLeave.disabled = !chosen.some((asset) => asset.version);
+    }
 }
 
 /** Toggle one tile; Shift extends from the last clicked tile. */
@@ -3320,7 +3552,100 @@ function openLightbox(current, index) {
     // the arrow keys do, in the same place the pointer already is.
     detailFoot.append(footRow, keysLine);
 
-    info.append(detailHead, panel, detailFoot);
+    /*
+     * The takes of this asset, as a strip: same idea, different points in time.
+     * A set is only worth showing once it has a second member, so the bar keeps
+     * itself hidden otherwise.
+     */
+    const versionBar = element("div", "waxa-assets-versionbar");
+    versionBar.hidden = true;
+    let versionToken = 0;
+    const showVersion = (row) => {
+        if (!row || row.id === current.items[position]?.id) return;
+        // The take is not on this page (the grid shows main versions only), so
+        // it takes the current slot: the lightbox already paints from items.
+        current.items[position] = { ...row, rating: 0, tags: [] };
+        paint(0);
+    };
+    const makeMain = async (rows, targetId) => {
+        for (const row of rows) {
+            let asset = null;
+            try {
+                asset = await loadAsset(row.id, true);
+            } catch {
+                asset = null;
+            }
+            if (!asset) continue;
+            const info = versionOf(asset);
+            if (!info) continue;
+            const main = row.id === targetId;
+            if (info.main === main) continue;
+            const metadata = { ...(asset.user_metadata || {}) };
+            metadata[VERSION_META] = { ...info, main };
+            try {
+                await putAssetMetadata(row.id, metadata);
+            } catch (error) {
+                say("error", error.message || String(error));
+                return;
+            }
+        }
+        say("success", T.versionSetNow);
+        paint(0);
+    };
+    const paintVersions = async (asset) => {
+        versionToken += 1;
+        const mine = versionToken;
+        let payload = null;
+        try {
+            payload = await apiJson(
+                `/waxa/assets/versions?id=${encodeURIComponent(asset.id)}`,
+            );
+        } catch {
+            payload = null;
+        }
+        if (mine !== versionToken || !versionBar.isConnected) return;
+        const rows = payload?.versions || [];
+        if (rows.length < 2) {
+            versionBar.hidden = true;
+            versionBar.replaceChildren();
+            return;
+        }
+        versionBar.hidden = false;
+        const here = current.items[position]?.id;
+        const chips = rows.map((row) => {
+            const chip = element("button", "waxa-assets-versionchip");
+            chip.type = "button";
+            const label = T.versionBadge.replace("{n}", String(row.version.index));
+            chip.title = `${row.name || row.id} · ${label}`;
+            if (row.version.main) chip.dataset.main = "1";
+            if (row.id === here) chip.dataset.current = "1";
+            if (row.kind === "image" && row.preview_url) {
+                const image = element("img");
+                image.loading = "lazy";
+                image.src = row.preview_url;
+                image.alt = "";
+                chip.append(image);
+            } else {
+                chip.append(
+                    element("span", "waxa-assets-versionchip-glyph", row.kind === "video" ? "▶" : "♪"),
+                );
+            }
+            chip.append(element("span", "waxa-assets-versionchip-index", String(row.version.index)));
+            chip.addEventListener("click", () => showVersion(row));
+            return chip;
+        });
+        const children = [element("span", "waxa-assets-versionbar-label", T.versionStrip), ...chips];
+        const mineRow = rows.find((row) => row.id === here);
+        if (mineRow && !mineRow.version.main) {
+            const make = element("button", "waxa-assets-versionbar-main", T.versionMakeMain);
+            make.type = "button";
+            make.addEventListener("click", () => void makeMain(rows, mineRow.id));
+            children.push(make);
+        }
+        versionBar.replaceChildren(...children);
+    };
+
+    info.append(detailHead, versionBar, panel, detailFoot);
 
     const syncDetail = () => {
         const asset = current.items[position];
@@ -3422,6 +3747,7 @@ function openLightbox(current, index) {
             body.classList.add(slide > 0 ? "is-slide-next" : "is-slide-prev");
         }
         syncDetail();
+        void paintVersions(asset);
         void paintLightboxInfo(panel, asset, token, isCurrent);
     };
 
@@ -3995,6 +4321,21 @@ function buildTile(asset, index, current) {
         toggleSelection(current, index, event);
     });
     media.append(check);
+    // A versioned tile carries its own way out of the set: one tap in the far
+    // corner, no menu, no selection first.
+    if (asset.version) {
+        const unversion = element("button", "waxa-assets-unversion", "×");
+        unversion.type = "button";
+        unversion.title = T.versionLeave;
+        unversion.setAttribute("aria-label", T.versionLeave);
+        unversion.draggable = false;
+        unversion.addEventListener("pointerdown", stop);
+        unversion.addEventListener("click", (event) => {
+            stop(event);
+            void removeFromVersionSet(asset.id);
+        });
+        media.append(unversion);
+    }
     tile.addEventListener("contextmenu", (event) => {
         stop(event);
         openCardMenu(event, current, index, tile);
@@ -4021,6 +4362,17 @@ function buildTile(asset, index, current) {
     if (asset.has_prompt) {
         const badge = element("span", "waxa-assets-badge", T.badgePrompt);
         badge.dataset.kind = "p";
+        badges.append(badge);
+    }
+    if (asset.version) {
+        const badge = element(
+            "span",
+            "waxa-assets-badge",
+            `${T.versionMany} ${T.versionBadge.replace("{n}", String(asset.version.index))}`,
+        );
+        badge.dataset.kind = "ver";
+        if (asset.version.main) badge.dataset.main = "1";
+        badge.title = asset.version.main ? T.versionIsMain : "";
         badges.append(badge);
     }
     if (badges.childElementCount) info.append(badges);
@@ -4195,6 +4547,12 @@ async function openResults(options = {}) {
     const metaBox = checkboxRow(T.hasMeta, false, (on) => {
         current.meta = on;
     });
+    // One idea rarely stays at one take: the tiles would otherwise repeat the
+    // same face five times. On by default, and the detail page carries the rest.
+    const versionBox = checkboxRow(T.versionMain, true, (on) => {
+        current.versionMain = on;
+    });
+    versionBox.title = T.versionMainHint;
     const workflowBox = checkboxRow(T.hasWorkflow, false, (on) => {
         current.workflow = on;
     });
@@ -4235,7 +4593,7 @@ async function openResults(options = {}) {
             );
         })
         .catch(() => {});
-    popover.append(metaBox, workflowBox, promptBox, dateRow, tagRow);
+    popover.append(versionBox, metaBox, workflowBox, promptBox, dateRow, tagRow);
 
     const popoverActions = element("div", "waxa-assets-popover-actions");
     const clearFilters = element("button", "waxa-assets-button", T.filterClear);
@@ -4601,6 +4959,23 @@ async function openResults(options = {}) {
     // paintSelection, publish below, and this one is never conditional at all.
     files.wrap.hidden = false;
 
+    /*
+     * Versions. Only assets of one kind can be takes of the same thing, so the
+     * entries disable themselves rather than failing after the click: a mixed
+     * selection has nothing sensible to group.
+     */
+    const versions = makeDropdown(T.versionMenu);
+    const versionJoin = menuItem(T.versionJoin, () => {
+        versions.close();
+        void joinVersionSet(current);
+    });
+    const versionLeave = menuItem(T.versionLeave, () => {
+        versions.close();
+        void leaveVersionSet(current);
+    });
+    versions.menu.append(versionJoin, versionLeave);
+    versions.wrap.hidden = false;
+
     const batchClear = element("button", "waxa-assets-chip", T.batchClear);
     batchClear.type = "button";
     batchClear.addEventListener("click", () => {
@@ -4628,6 +5003,7 @@ async function openResults(options = {}) {
         batchRating,
         batchTagGroup,
         quick.wrap,
+        versions.wrap,
         publish.wrap,
         files.wrap,
     );
@@ -4655,6 +5031,7 @@ async function openResults(options = {}) {
         folder: savedFilters.folder || "",
         folderRecursive: savedFilters.folderRecursive !== false,
         mediaType: savedFilters.mediaType || "all",
+        versionMain: savedFilters.versionMain !== false,
         meta: Boolean(savedFilters.meta),
         workflow: Boolean(savedFilters.workflow),
         prompt: Boolean(savedFilters.prompt),
@@ -4668,6 +5045,8 @@ async function openResults(options = {}) {
         batchBar,
         batchCount,
         quickWrap: quick.wrap,
+        versionJoin,
+        versionLeave,
         closeMenus,
         menusOpen,
         fetchPage: null,
@@ -4686,6 +5065,8 @@ async function openResults(options = {}) {
 
     const updateFilterBadge = () => {
         let count = 0;
+        // "Main versions only" is the default, so it only counts once switched off.
+        if (!current.versionMain) count += 1;
         if (current.meta) count += 1;
         if (current.workflow) count += 1;
         if (current.prompt) count += 1;
@@ -4712,6 +5093,7 @@ async function openResults(options = {}) {
             folder: current.folder,
             folderRecursive: current.folderRecursive,
             mediaType: current.mediaType,
+            versionMain: current.versionMain,
             meta: current.meta,
             workflow: current.workflow,
             prompt: current.prompt,
@@ -4776,10 +5158,11 @@ async function openResults(options = {}) {
         tagInput.value = "";
         afterInput.value = "";
         beforeInput.value = "";
-        for (const box of [metaBox, workflowBox, promptBox]) {
+        for (const box of [versionBox, metaBox, workflowBox, promptBox]) {
             const input = box.querySelector("input");
             if (input) input.checked = false;
         }
+        versionBox.querySelector("input").checked = true;
         sortSelect.value = "generated:desc";
         ratingSelect.value = "all";
         sourceSelect.value = "media";
@@ -4792,6 +5175,7 @@ async function openResults(options = {}) {
             sort: "generated:desc",
             source: "media",
             mediaType: "all",
+            versionMain: true,
             meta: false,
             workflow: false,
             prompt: false,
@@ -4830,6 +5214,8 @@ async function openResults(options = {}) {
         resetView();
     });
     clearFilters.addEventListener("click", () => {
+        versionBox.querySelector("input").checked = true;
+        current.versionMain = true;
         metaBox.querySelector("input").checked = false;
         workflowBox.querySelector("input").checked = false;
         promptBox.querySelector("input").checked = false;
@@ -5104,6 +5490,7 @@ async function openResults(options = {}) {
             params.set("order", order);
             params.set("source", current.source);
             params.set("media_type", current.mediaType);
+            if (current.versionMain) params.set("version", "main");
             if (current.rating !== "all") params.set("rating", current.rating);
             if (current.q) params.set("q", current.q);
             if (current.tag) params.set("tags", current.tag);
@@ -5218,6 +5605,7 @@ async function openResults(options = {}) {
     sourceSelect.value = current.source;
     typeSelect.value = current.mediaType;
     metaBox.querySelector("input").checked = current.meta;
+    versionBox.querySelector("input").checked = current.versionMain;
     workflowBox.querySelector("input").checked = current.workflow;
     promptBox.querySelector("input").checked = current.prompt;
     afterInput.value = current.after;

@@ -467,5 +467,117 @@ class DuplicateAssetTests(unittest.TestCase):
         )
 
 
+class VersionSetTests(unittest.TestCase):
+    """One idea, several takes: the grid shows the main one and knows the rest."""
+
+    def setUp(self):
+        import sqlite3
+
+        self.temp = tempfile.TemporaryDirectory()
+        self.db = Path(self.temp.name, "assets.db")
+        con = sqlite3.connect(self.db)
+        con.executescript(
+            """
+            create table asset_contents (
+                id text primary key, path text, is_missing integer default 0,
+                size_bytes integer, mtime_ns integer
+            );
+            create table assets (
+                id text primary key, content_id text, name text, mime_type text,
+                created_at text, user_metadata text
+            );
+            create table asset_tags (asset_id text, tag_name text);
+            """
+        )
+        con.commit()
+        con.close()
+        self._old_db = assets_query._assets_db_path
+        assets_query._assets_db_path = lambda: str(self.db)
+        assets_query._reset_dupe_cache()
+
+    def tearDown(self):
+        assets_query._assets_db_path = self._old_db
+        assets_query._reset_dupe_cache()
+        self.temp.cleanup()
+
+    def seed(self, rows):
+        """rows: (asset_id, path, created_at, metadata dict or None)"""
+        import json
+        import sqlite3
+
+        con = sqlite3.connect(self.db)
+        for asset_id, path, created, meta in rows:
+            con.execute(
+                "insert into asset_contents (id, path, size_bytes, mtime_ns) "
+                "values (?, ?, 10, 1)",
+                (f"c-{asset_id}", path),
+            )
+            con.execute(
+                "insert into assets values (?, ?, ?, 'image/png', ?, ?)",
+                (
+                    asset_id,
+                    f"c-{asset_id}",
+                    Path(path).name,
+                    created,
+                    json.dumps(meta) if meta is not None else None,
+                ),
+            )
+        con.commit()
+        con.close()
+        assets_query._reset_dupe_cache()
+
+    def test_version_info_reads_a_well_formed_set(self):
+        info = assets_query._version_info(
+            {"waxa_version": {"set": "s1", "index": "3", "main": 1}}
+        )
+        self.assertEqual(info, {"set": "s1", "index": 3, "main": True})
+
+    def test_version_info_ignores_junk(self):
+        self.assertIsNone(assets_query._version_info({}))
+        self.assertIsNone(assets_query._version_info({"waxa_version": "v3"}))
+        self.assertIsNone(assets_query._version_info({"waxa_version": {"set": " "}}))
+
+    def test_versions_endpoint_lists_the_whole_set_in_order(self):
+        meta = lambda index, main: {  # noqa: E731
+            "waxa_version": {"set": "s1", "index": index, "main": main}
+        }
+        self.seed(
+            [
+                ("a3", r"D:\AI\Output\shot3.mp4", "2026-12-01 03:00:00", meta(3, True)),
+                ("a1", r"D:\AI\Output\shot1.mp4", "2026-12-01 01:00:00", meta(1, False)),
+                ("a2", r"D:\AI\Output\shot2.mp4", "2026-12-01 02:00:00", meta(2, False)),
+                ("a9", r"D:\AI\Output\other.mp4", "2026-12-01 04:00:00", None),
+            ]
+        )
+        payload = assets_query._versions_sync("a3")
+        self.assertEqual(payload["set"], "s1")
+        self.assertEqual([row["id"] for row in payload["versions"]], ["a1", "a2", "a3"])
+        self.assertTrue(payload["versions"][-1]["version"]["main"])
+
+    def test_versions_endpoint_is_empty_for_a_standalone_asset(self):
+        self.seed([("a1", r"D:\AI\Output\one.png", "2026-12-01 01:00:00", None)])
+        self.assertEqual(
+            assets_query._versions_sync("a1"), {"set": None, "versions": []}
+        )
+
+    def test_main_filter_keeps_standalone_assets_and_the_main_take(self):
+        meta = lambda index, main: {  # noqa: E731
+            "waxa_version": {"set": "s1", "index": index, "main": main}
+        }
+        self.seed(
+            [
+                ("a1", r"D:\AI\Output\shot1.mp4", "2026-12-01 01:00:00", meta(1, False)),
+                ("a2", r"D:\AI\Output\shot2.mp4", "2026-12-01 02:00:00", meta(2, True)),
+                ("a9", r"D:\AI\Output\other.mp4", "2026-12-01 03:00:00", None),
+            ]
+        )
+        where, _ = assets_query._build_where(
+            {"source": "output", "media_type": "video", "version": "main"}
+        )
+        sql = " ".join(where)
+        self.assertIn("waxa_version.main", sql)
+        self.assertIn("is null", sql)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
