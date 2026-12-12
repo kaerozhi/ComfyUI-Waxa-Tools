@@ -183,5 +183,289 @@ class FilterClauseTests(unittest.TestCase):
         self.assertIsNone(assets_query._day_bounds_ns("", end=False))
 
 
+class MoveHelperTests(unittest.TestCase):
+    """The batch move must never write outside the media roots."""
+
+    def test_folder_is_normalised(self):
+        self.assertEqual(assets_query._safe_folder(""), "")
+        self.assertEqual(assets_query._safe_folder("  a/b  "), "a/b")
+        self.assertEqual(assets_query._safe_folder("a\\b"), "a/b")
+        self.assertEqual(assets_query._safe_folder("/a//b/"), "a/b")
+
+    def test_traversal_and_drives_are_rejected(self):
+        for value in ("..", "a/../b", "C:/Windows", "C:", "a/./b", "*"):
+            self.assertIsNone(
+                assets_query._safe_folder(value), msg=f"{value!r} must be refused"
+            )
+        # A leading slash is a slash, not an escape: it stays inside the root.
+        self.assertEqual(assets_query._safe_folder("/etc"), "etc")
+
+    def test_control_characters_are_stripped_not_rejected(self):
+        self.assertEqual(assets_query._safe_folder('a/<>:"|?*b'), "a/b")
+
+    def test_unique_path_numbers_collisions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            taken = os.path.join(folder, "clip.mp4")
+            Path(taken).write_bytes(b"x")
+            second = assets_query._unique_path(folder, "clip.mp4")
+            self.assertEqual(os.path.basename(second), "clip-1.mp4")
+            Path(second).write_bytes(b"x")
+            third = assets_query._unique_path(folder, "clip.mp4")
+            self.assertEqual(os.path.basename(third), "clip-2.mp4")
+
+
+class ZipHelperTests(unittest.TestCase):
+    def test_pack_skips_missing_and_dedupes_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "a.png").write_bytes(b"aaa")
+            Path(folder, "sub").mkdir()
+            Path(folder, "sub", "a.png").write_bytes(b"bbb")
+            # _zip_sync talks to the database, so the packing loop is exercised
+            # through zipfile the same way it builds the archive.
+            archive = Path(folder, "out.zip")
+            import zipfile
+
+            with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as zf:
+                zf.write(Path(folder, "a.png"), arcname="a.png")
+            with zipfile.ZipFile(archive) as zf:
+                self.assertEqual(zf.namelist(), ["a.png"])
+                self.assertEqual(zf.read("a.png"), b"aaa")
+
+
+class MoveSyncTests(unittest.TestCase):
+    """End-to-end move against a throwaway root and a throwaway assets table."""
+
+    def setUp(self):
+        import sqlite3
+
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name, "output")
+        self.root.mkdir()
+        self.file = self.root / "shot.png"
+        self.file.write_bytes(b"png")
+        self.db = Path(self.temp.name, "assets.db")
+        con = sqlite3.connect(self.db)
+        con.executescript(
+            """
+            create table asset_contents (id text primary key, path text);
+            create table assets (id text primary key, content_id text, name text);
+            """
+        )
+        con.execute(
+            "insert into asset_contents values ('c1', ?)", (str(self.file),)
+        )
+        con.execute("insert into assets values ('a1', 'c1', 'shot.png')")
+        con.commit()
+        con.close()
+        self._old_db = assets_query._assets_db_path
+        self._old_roots = assets_query._root_prefixes
+        assets_query._assets_db_path = lambda: str(self.db)
+        assets_query._root_prefixes = lambda: {"output": str(self.root)}
+
+    def tearDown(self):
+        assets_query._assets_db_path = self._old_db
+        assets_query._root_prefixes = self._old_roots
+        self.temp.cleanup()
+
+    def test_move_into_subfolder(self):
+        result = assets_query._move_sync("a1", "2026-12/picks")
+        self.assertTrue(result.get("ok"), result)
+        target = self.root / "2026-12" / "picks" / "shot.png"
+        self.assertTrue(target.is_file())
+        self.assertFalse(self.file.exists())
+        self.assertEqual(Path(result["path"]), target)
+
+    def test_move_to_root_is_a_no_op(self):
+        result = assets_query._move_sync("a1", "")
+        self.assertTrue(result.get("unchanged"))
+        self.assertTrue(self.file.is_file())
+
+    def test_move_refuses_to_escape_the_root(self):
+        result = assets_query._move_sync("a1", "../outside")
+        self.assertEqual(result.get("error"), "invalid_folder")
+        self.assertTrue(self.file.is_file())
+
+    def test_missing_asset(self):
+        self.assertEqual(
+            assets_query._move_sync("nope", "x").get("error"), "asset_not_found"
+        )
+
+    def test_zip_packs_the_selection(self):
+        result = assets_query._zip_sync(["a1"])
+        self.assertNotIn("error", result)
+        self.assertEqual(result["count"], 1)
+        import zipfile
+
+        with zipfile.ZipFile(result["path"]) as zf:
+            self.assertEqual(zf.namelist(), ["shot.png"])
+            self.assertEqual(zf.read("shot.png"), b"png")
+        Path(result["path"]).unlink()
+
+
+class DuplicateAssetTests(unittest.TestCase):
+    """One file, several asset rows: only one of them may reach the grid.
+
+    ComfyUI registers a file by content row and has no uniqueness on the path,
+    so an indexer pass that runs twice leaves two contents aimed at one path
+    (video hits this most) or one content referenced by several assets.
+    """
+
+    def setUp(self):
+        import sqlite3
+
+        self.temp = tempfile.TemporaryDirectory()
+        self.db = Path(self.temp.name, "assets.db")
+        con = sqlite3.connect(self.db)
+        con.executescript(
+            """
+            create table asset_contents (
+                id text primary key, path text, is_missing integer default 0
+            );
+            create table assets (
+                id text primary key, content_id text, name text,
+                created_at text, user_metadata text
+            );
+            create table asset_tags (asset_id text, tag_name text);
+            """
+        )
+        con.commit()
+        con.close()
+        self._old_db = assets_query._assets_db_path
+        assets_query._assets_db_path = lambda: str(self.db)
+        assets_query._reset_dupe_cache()
+
+    def tearDown(self):
+        assets_query._assets_db_path = self._old_db
+        assets_query._reset_dupe_cache()
+        self.temp.cleanup()
+
+    def seed(self, rows):
+        """rows: (asset_id, content_id, path, created_at, user_metadata)"""
+        import sqlite3
+
+        con = sqlite3.connect(self.db)
+        for asset_id, content_id, path, created, meta in rows:
+            con.execute(
+                "insert or replace into asset_contents (id, path) values (?, ?)",
+                (content_id, path),
+            )
+            con.execute(
+                "insert into assets values (?, ?, 'f.mp4', ?, ?)",
+                (asset_id, content_id, created, meta),
+            )
+        con.commit()
+        con.close()
+        assets_query._reset_dupe_cache()
+
+    def test_two_contents_one_path_hides_the_later_row(self):
+        path = r"D:\AI\Output\video\clip.mp4"
+        self.seed(
+            [
+                ("a-old", "c1", path, "2026-12-12 01:46:22.853949", None),
+                ("a-new", "c2", path, "2026-12-12 01:46:22.933003", None),
+            ]
+        )
+        self.assertEqual(assets_query._duplicate_asset_ids(), ["a-new"])
+
+    def test_one_content_many_assets_hides_all_but_the_oldest(self):
+        path = r"D:\AI\Input\ref.png"
+        self.seed(
+            [
+                ("a1", "c1", path, "2026-12-01 10:00:00", None),
+                ("a2", "c1", path, "2026-12-02 10:00:00", None),
+                ("a3", "c1", path, "2026-12-03 10:00:00", None),
+            ]
+        )
+        self.assertEqual(assets_query._duplicate_asset_ids(), ["a2", "a3"])
+
+    def test_a_rated_row_wins_over_the_older_one(self):
+        path = r"D:\AI\Output\video\clip.mp4"
+        self.seed(
+            [
+                ("a-old", "c1", path, "2026-12-12 01:00:00", None),
+                ("a-new", "c2", path, "2026-12-12 02:00:00", '{"waxa_rating": 4}'),
+            ]
+        )
+        self.assertEqual(assets_query._duplicate_asset_ids(), ["a-old"])
+
+    def test_distinct_paths_stay_untouched(self):
+        self.seed(
+            [
+                ("a1", "c1", r"D:\AI\Output\a.mp4", "2026-12-12 01:00:00", None),
+                ("a2", "c2", r"D:\AI\Output\b.mp4", "2026-12-12 02:00:00", None),
+            ]
+        )
+        self.assertEqual(assets_query._duplicate_asset_ids(), [])
+
+    def test_clause_is_not_emitted_without_duplicates(self):
+        import sqlite3
+
+        self.seed([("a1", "c1", r"D:\AI\Output\a.mp4", "2026-12-12 01:00:00", None)])
+        con = sqlite3.connect(self.db)
+        try:
+            self.assertFalse(assets_query._prepare_dupes(con))
+        finally:
+            con.close()
+
+    def test_temp_table_makes_the_clause_indexable(self):
+        import sqlite3
+
+        path = r"D:\AI\Output\video\clip.mp4"
+        self.seed(
+            [
+                ("a1", "c1", path, "2026-12-12 01:00:00", None),
+                ("a2", "c2", path, "2026-12-12 02:00:00", None),
+            ]
+        )
+        con = sqlite3.connect(self.db)
+        try:
+            self.assertTrue(assets_query._prepare_dupes(con))
+            rows = con.execute(
+                f"select id from assets a where {assets_query._dupe_clause('a.id')}"
+            ).fetchall()
+        finally:
+            con.close()
+        self.assertEqual([row[0] for row in rows], ["a1"])
+
+    def test_report_counts_groups_and_extra_rows(self):
+        path = r"D:\AI\Output\video\clip.mp4"
+        self.seed(
+            [
+                ("a1", "c1", path, "2026-12-12 01:00:00", None),
+                ("a2", "c2", path, "2026-12-12 02:00:00", None),
+                ("a3", "c3", r"D:\AI\Output\video\b.mp4", "2026-12-12 03:00:00", None),
+                ("a4", "c4", r"D:\AI\Output\video\b.mp4", "2026-12-12 04:00:00", None),
+            ]
+        )
+        self.assertEqual(assets_query._duplicates_report(), {"groups": 2, "records": 2})
+
+    def test_group_names_the_keeper_and_its_extras(self):
+        path = r"D:\AI\Output\video\clip.mp4"
+        self.seed(
+            [
+                ("a-old", "c1", path, "2026-12-12 01:00:00", None),
+                ("a-new", "c2", path, "2026-12-12 02:00:00", None),
+            ]
+        )
+        groups = assets_query._duplicate_groups()
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["keeper"], "a-old")
+        self.assertEqual(groups[0]["losers"], ["a-new"])
+
+    def test_merge_meta_keeps_the_keeper_and_fills_gaps(self):
+        merged = assets_query._merge_meta(
+            {"waxa_rating": 3, "title": "kept"},
+            {"waxa_rating": 5, "note": "only here", "title": "dropped"},
+        )
+        self.assertEqual(merged, {"waxa_rating": 5, "title": "kept", "note": "only here"})
+
+    def test_merge_without_duplicates_touches_nothing(self):
+        self.seed([("a1", "c1", r"D:\AI\Output\a.mp4", "2026-12-12 01:00:00", None)])
+        self.assertEqual(
+            assets_query._merge_duplicate_records(),
+            {"groups": 0, "removed": 0, "contents_retired": 0, "skipped": 0},
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

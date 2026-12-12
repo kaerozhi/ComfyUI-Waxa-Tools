@@ -20,9 +20,12 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import sqlite3
+import tempfile
 import threading
 import time
+import zipfile
 from typing import Any
 
 from aiohttp import web
@@ -43,6 +46,15 @@ _INDEX_STATE: dict[str, Any] = {
     "started_at": None,
     "finished_at": None,
 }
+
+#: Cache for the "same file, several asset rows" cleanup. Detecting it costs a
+#: couple of hundred milliseconds over ~100k rows, so it is recomputed at most
+#: once per TTL instead of on every page.
+_DUPE_LOCK = threading.Lock()
+_DUPE_CACHE: dict[str, Any] = {"at": 0.0, "ids": [], "groups": [], "db": ""}
+_DUPE_TTL = 45.0
+_DUPE_MAX = 4000
+_DUPE_TABLE = "waxa_dupe_ids"
 
 
 # --------------------------------------------------------------------------- helpers
@@ -220,6 +232,268 @@ def _hidden_clauses() -> tuple[list[str], list[Any]]:
     return clauses, params
 
 
+def _has_user_meta(raw: Any) -> bool:
+    text = (raw or "").strip() if isinstance(raw, str) else ""
+    return bool(text) and text not in {"{}", "null"}
+
+
+def _duplicate_groups() -> list[dict[str, Any]]:
+    """One entry per repeated file: the record to keep and the ones to hide.
+
+    ComfyUI indexes a file as a *content* row and puts no uniqueness on the
+    path, so a file indexed twice keeps two contents — and two assets — aimed
+    at one path. The grid then shows the same picture twice. Video walks into
+    this most often: it is written, closed and then finished by ffmpeg, so the
+    indexer can run twice on the same file within a few milliseconds.
+
+    One record wins (the one already carrying the user's rating/title, else the
+    oldest) and the rest are hidden from every list and count here. Hiding is
+    not deleting: those rows stay readable for ComfyUI itself until the user
+    runs the merge in Settings.
+    """
+    db_path = _assets_db_path()
+    if not os.path.exists(db_path):
+        return []
+    now = time.time()
+    with _DUPE_LOCK:
+        cached = dict(_DUPE_CACHE)
+    if cached["db"] == db_path and now - cached["at"] < _DUPE_TTL:
+        return cached["groups"]
+
+    groups: list[dict[str, Any]] = []
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15)
+        try:
+            # Two shapes of the same problem: one path with several contents,
+            # and one content registered by several assets.
+            paths = {
+                row[0]
+                for row in con.execute(
+                    "select lower(path) from asset_contents "
+                    "group by lower(path) having count(*) > 1"
+                )
+                if row[0]
+            }
+            paths.update(
+                row[0]
+                for row in con.execute(
+                    "select distinct lower(ac.path) from assets a "
+                    "join asset_contents ac on ac.id = a.content_id "
+                    "where a.content_id in (select content_id from assets "
+                    "group by content_id having count(*) > 1)"
+                )
+                if row[0]
+            )
+            if paths:
+                rows = con.execute(
+                    "select a.id, ac.path, a.created_at, a.user_metadata from assets a "
+                    "join asset_contents ac on ac.id = a.content_id "
+                    f"where lower(ac.path) in ({','.join('?' * len(paths))})",
+                    list(paths),
+                ).fetchall()
+                by_path: dict[str, list[tuple[Any, ...]]] = {}
+                for row in rows:
+                    by_path.setdefault((row[1] or "").lower(), []).append(row)
+                budget = _DUPE_MAX
+                for key, entries in by_path.items():
+                    if len(entries) < 2:
+                        continue
+                    entries.sort(
+                        key=lambda item: (
+                            0 if _has_user_meta(item[3]) else 1,
+                            item[2] or "",
+                            item[0],
+                        )
+                    )
+                    losers = [entry[0] for entry in entries[1:] if budget > 0]
+                    if not losers:
+                        continue
+                    budget -= len(losers)
+                    groups.append(
+                        {
+                            "path": entries[0][1],
+                            "keeper": entries[0][0],
+                            "losers": losers,
+                        }
+                    )
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return cached["groups"] if cached["db"] == db_path else []
+
+    with _DUPE_LOCK:
+        _DUPE_CACHE.update({"at": now, "groups": groups, "db": db_path, "ids": []})
+    return groups
+
+
+def _duplicate_asset_ids() -> list[str]:
+    """The hidden half of every duplicate group, as one flat list."""
+    ids = [asset_id for group in _duplicate_groups() for asset_id in group["losers"]]
+    with _DUPE_LOCK:
+        _DUPE_CACHE["ids"] = ids
+    return ids
+
+
+def _prepare_dupes(con: sqlite3.Connection) -> bool:
+    """Put the hidden duplicates into a temp table on this connection.
+
+    They cannot travel as ``id not in (?,?,…)``: with a few hundred bind
+    parameters SQLite compares the list linearly for every candidate row and a
+    page that took 50 ms took a full second. As a keyed temp table the check is
+    an index lookup per row again. Temp tables live in their own database, so
+    this works on the read-only connection too.
+    """
+    ids = _duplicate_asset_ids()
+    if not ids:
+        return False
+    try:
+        con.execute(
+            f"create temp table if not exists {_DUPE_TABLE} (id text primary key)"
+        )
+        con.executemany(
+            f"insert or ignore into {_DUPE_TABLE} (id) values (?)",
+            [(asset_id,) for asset_id in ids],
+        )
+    except sqlite3.Error:
+        # A list is not worth a broken page; the grid then shows the duplicates.
+        return False
+    return True
+
+
+def _dupe_clause(column: str) -> str:
+    """SQL dropping the hidden duplicates of a repeated file."""
+    return f"not exists (select 1 from temp.{_DUPE_TABLE} d where d.id = {column})"
+
+
+def _reset_dupe_cache() -> None:
+    """Forget the duplicate set after rows were removed or files moved."""
+    with _DUPE_LOCK:
+        _DUPE_CACHE.update({"at": 0.0, "ids": [], "groups": [], "db": ""})
+
+
+def _merge_meta(keeper: dict[str, Any], loser: dict[str, Any]) -> dict[str, Any]:
+    """Fold a loser's metadata into the keeper's without losing either side.
+
+    The keeper's own values win; a rating only fills in when the keeper has
+    none, and then the highest one wins, because the row that survived was
+    picked for having metadata in the first place.
+    """
+    merged = dict(keeper)
+    for key, value in (loser or {}).items():
+        current = merged.get(key)
+        if current in (None, "", 0, {}):
+            merged[key] = value
+        elif isinstance(current, (int, float)) and isinstance(value, (int, float)):
+            merged[key] = max(current, value)
+    return merged
+
+
+def _merge_duplicate_records() -> dict[str, Any]:
+    """Delete the hidden duplicate rows, folding their tags and metadata in first.
+
+    Hiding is what the grid does on its own; this is the cleanup the user asks
+    for once they trust it, and the only thing that also clears ComfyUI's own
+    asset panel. Rows go through ComfyUI's own write session so a concurrent
+    registration cannot interleave, and content rows left pointing at nothing
+    are retired with ``is_missing`` rather than deleted — a path keeps its
+    history, and the live-path unique index stops carrying the same file twice.
+    """
+    groups = _duplicate_groups()
+    if not groups:
+        return {"groups": 0, "removed": 0, "contents_retired": 0, "skipped": 0}
+    try:
+        from sqlalchemy import false, func, select
+
+        from app.assets.database.models import Asset, AssetContent, AssetTag
+        from app.database.db import create_write_session
+    except Exception as error:  # noqa: BLE001 - older ComfyUI without the asset system
+        return {"error": "assets_unavailable", "message": str(error)}
+
+    removed = retired = skipped = 0
+    try:
+        with create_write_session() as session:
+            for group in groups:
+                keeper = session.get(Asset, group["keeper"])
+                if keeper is None:
+                    continue
+                merged = dict(keeper.user_metadata or {})
+                keeper_tags = {
+                    row[0]
+                    for row in session.execute(
+                        select(AssetTag.tag_name).where(
+                            AssetTag.asset_id == group["keeper"]
+                        )
+                    )
+                }
+                for loser_id in group["losers"]:
+                    loser = session.get(Asset, loser_id)
+                    if loser is None:
+                        continue
+                    if session.scalar(
+                        select(Asset.id).where(Asset.preview_id == loser_id).limit(1)
+                    ) is not None:
+                        # Another record shows this one as its preview; leave it
+                        # alone rather than blank that preview.
+                        skipped += 1
+                        continue
+                    merged = _merge_meta(merged, loser.user_metadata or {})
+                    for tag_name, origin in session.execute(
+                        select(AssetTag.tag_name, AssetTag.origin).where(
+                            AssetTag.asset_id == loser_id
+                        )
+                    ):
+                        if tag_name in keeper_tags:
+                            continue
+                        keeper_tags.add(tag_name)
+                        session.execute(
+                            AssetTag.__table__.insert().values(
+                                asset_id=group["keeper"],
+                                tag_name=tag_name,
+                                origin=origin,
+                            )
+                        )
+                    session.delete(loser)
+                    removed += 1
+                keeper.user_metadata = merged or None
+            session.flush()
+
+            # A content row nobody points at any more is the leftover of the
+            # second write of the same file; retire it so the path is free.
+            for path in {group["path"] for group in groups if group["path"]}:
+                for content in session.scalars(
+                    select(AssetContent).where(
+                        func.lower(AssetContent.path) == path.lower(),
+                        AssetContent.is_missing == false(),
+                    )
+                ).all():
+                    if session.scalar(
+                        select(Asset.id).where(Asset.content_id == content.id).limit(1)
+                    ) is None:
+                        content.is_missing = True
+                        retired += 1
+            session.commit()
+    except Exception as error:  # noqa: BLE001 - report, never 500 the caller
+        _reset_dupe_cache()
+        return {"error": str(error)}
+
+    _reset_dupe_cache()
+    return {
+        "groups": len(groups),
+        "removed": removed,
+        "contents_retired": retired,
+        "skipped": skipped,
+    }
+
+
+def _duplicates_report() -> dict[str, Any]:
+    groups = _duplicate_groups()
+    return {
+        "groups": len(groups),
+        "records": sum(len(group["losers"]) for group in groups),
+    }
+
+
+
 def _build_where(query: dict[str, str]) -> tuple[list[str], list[Any]]:
     where: list[str] = ["ac.is_missing = 0"]
     params: list[Any] = []
@@ -369,13 +643,16 @@ def _tags_sync(limit: int) -> dict[str, Any]:
         f"file:{db_path}?mode=ro", uri=True, timeout=15, check_same_thread=False
     )
     try:
+        dupe_sql = (
+            " and " + _dupe_clause("asset_id") if _prepare_dupes(con) else ""
+        )
         rows = con.execute(
-            """
+            f"""
             select tag_name, count(*) as n
               from asset_tags
              where tag_name is not null
                and tag_name <> ''
-               and tag_name not like 'waxa:rating:%'
+               and tag_name not like 'waxa:rating:%'{dupe_sql}
              group by tag_name
              order by n desc, tag_name collate nocase
              limit ?
@@ -405,6 +682,8 @@ def _stats_sync() -> dict[str, int]:
         counts: dict[str, int] = {}
         hidden_clauses, hidden_params = _hidden_clauses()
         extra = "".join(f" and {clause}" for clause in hidden_clauses)
+        if _prepare_dupes(con):
+            extra += f" and {_dupe_clause('a.id')}"
         for group, extensions in EXTENSION_GROUPS.items():
             clauses = " or ".join(["lower(ac.path) like ?" for _ in extensions])
             counts[group] = con.execute(
@@ -461,11 +740,16 @@ def _query_sync(query: dict[str, str]) -> dict[str, Any]:
     try:
         if has_index:
             con.execute("attach database ? as waxa", (index_path,))
+        if _prepare_dupes(con):
+            where.append(_dupe_clause("a.id"))
         join = (
             "left join waxa.flags f on f.content_id = a.content_id"
             if has_index
             else ""
         )
+        # LIMIT/OFFSET are inlined, not bound: with a parameterised limit and a
+        # filter on top, SQLite stops pushing the limit into the sort and the
+        # same page goes from 40 ms to a full second.
         sql = f"""
             select a.id, a.name, a.mime_type, a.created_at, a.user_metadata,
                    a.system_metadata is not null as has_meta,
@@ -478,9 +762,13 @@ def _query_sync(query: dict[str, str]) -> dict[str, Any]:
               {join}
              where {" and ".join(where)}
              order by {SORTS[sort]} {order}, a.id asc
-             limit ? offset ?
+             limit {limit + 1} offset {offset}
         """
-        rows = con.execute(sql, [*params, limit, offset]).fetchall()
+        rows = con.execute(sql, params).fetchall()
+        # One extra row answers "is there more" even when hidden duplicates
+        # shorten a page.
+        has_more = len(rows) > limit
+        rows = rows[:limit]
         total = None
         if offset == 0:
             # Exact total only for the first page; "load more" reuses it.
@@ -496,7 +784,7 @@ def _query_sync(query: dict[str, str]) -> dict[str, Any]:
     items = [_row_to_item(row, has_index) for row in rows]
     return {
         "assets": items,
-        "has_more": len(items) == limit,
+        "has_more": has_more,
         "has_index": has_index,
         "total": total,
     }
@@ -944,26 +1232,48 @@ def _delete_sync(asset_id: str, delete_file: bool) -> dict[str, Any]:
             "join asset_contents ac on ac.id = a.content_id where a.id = ?",
             (asset_id,),
         ).fetchone()
+        # Archiving one tile has to clear every row for that file, otherwise a
+        # duplicate registered by ComfyUI's indexer becomes the next tile the
+        # user sees after the refresh — the classic "it will not go away".
+        same_file: list[tuple[str, str]] = []
+        if row and row[1]:
+            same_file = [
+                (item[0], item[1])
+                for item in con.execute(
+                    "select a.id, a.content_id from assets a join asset_contents ac "
+                    "on ac.id = a.content_id where lower(ac.path) = lower(?)",
+                    (row[1],),
+                )
+            ]
     finally:
         con.close()
     if not row:
         return {"error": "asset_not_found"}
     content_id, path = row[0], row[1] or ""
+    targets = [asset_id] + [item[0] for item in same_file if item[0] != asset_id]
+    content_ids = {content_id, *(item[1] for item in same_file)}
 
     from app.assets.services.asset_management import delete_asset_reference
 
-    try:
-        delete_asset_reference(reference_id=asset_id)
-    except ValueError:
-        return {"error": "asset_not_found"}
-    except PermissionError as error:
-        return {"error": "forbidden", "message": str(error)}
+    removed = 0
+    for target in targets:
+        try:
+            delete_asset_reference(reference_id=target)
+            removed += 1
+        except ValueError:
+            if target == asset_id:
+                return {"error": "asset_not_found"}
+        except PermissionError as error:
+            if target == asset_id:
+                return {"error": "forbidden", "message": str(error)}
 
     result: dict[str, Any] = {
         "deleted": True,
         "file_removed": False,
         "path": path,
+        "records_removed": removed,
     }
+    _reset_dupe_cache()
     if not delete_file or not path:
         return result
     if _media_root_for(path) is None:
@@ -973,12 +1283,14 @@ def _delete_sync(asset_id: str, delete_file: bool) -> dict[str, Any]:
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15)
     try:
         remaining = con.execute(
-            "select count(*) from assets where content_id = ?", (content_id,)
+            "select count(*) from assets a join asset_contents ac "
+            "on ac.id = a.content_id where lower(ac.path) = lower(?)",
+            (path,),
         ).fetchone()[0]
     finally:
         con.close()
     if remaining:
-        # Deduplicated content still referenced elsewhere: keep the file.
+        # Still referenced (another record, another content): keep the file.
         result["reason"] = "content_shared"
         return result
 
@@ -994,15 +1306,206 @@ def _delete_sync(asset_id: str, delete_file: bool) -> dict[str, Any]:
         if os.path.exists(index_path):
             index = sqlite3.connect(index_path, timeout=15)
             try:
-                index.execute(
-                    "delete from flags where content_id = ?", (content_id,)
-                )
+                for cid in content_ids:
+                    index.execute("delete from flags where content_id = ?", (cid,))
                 index.commit()
             finally:
                 index.close()
     except Exception:  # noqa: BLE001 - a stale flag is pruned on next rebuild
         pass
     return result
+
+
+def _safe_folder(value: str) -> str | None:
+    """Normalize a user-supplied folder under a media root.
+
+    Returns ``""`` for the root itself, a ``/``-joined relative path otherwise,
+    and ``None`` when the value tries to leave the root (absolute path, drive
+    letter, ``..`` segment, wildcard-ish residue). The caller answers 400.
+    """
+    text = (value or "").strip().replace("\\", "/")
+    text = re.sub(r"/+", "/", text).strip("/")
+    if not text:
+        return ""
+    if os.path.isabs(text) or re.match(r"^[A-Za-z]:", text):
+        return None
+    parts = []
+    for part in text.split("/"):
+        if part in {"", ".", ".."} or part.endswith(":"):
+            return None
+        cleaned = re.sub(r'[<>:"|?*\x00-\x1f]', "", part).strip()
+        if not cleaned:
+            return None
+        parts.append(cleaned)
+    return "/".join(parts)
+
+
+def _unique_path(folder: str, filename: str) -> str:
+    """A free path inside ``folder``: ``clip.mp4`` → ``clip-1.mp4`` → …"""
+    stem, extension = os.path.splitext(filename)
+    candidate = os.path.join(folder, filename)
+    counter = 1
+    while os.path.exists(candidate):
+        candidate = os.path.join(folder, f"{stem}-{counter}{extension}")
+        counter += 1
+    return candidate
+
+
+def _move_sync(asset_id: str, folder: str) -> dict[str, Any]:
+    """Move one asset's file into a subfolder of its own media root.
+
+    The record is retargeted instead of rescanned: the bytes are the same file,
+    so ratings, tags and sidecar flags stay attached and no open ComfyUI tab
+    drops its asset list for a multi-second walk of the output tree.
+    """
+    if not asset_id:
+        return {"error": "asset_not_found"}
+    target_folder = _safe_folder(folder)
+    if target_folder is None:
+        return {"error": "invalid_folder"}
+
+    db_path = _assets_db_path()
+    if not os.path.exists(db_path):
+        return {"error": "asset_not_found"}
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15)
+    try:
+        row = con.execute(
+            "select ac.path from assets a "
+            "join asset_contents ac on ac.id = a.content_id where a.id = ?",
+            (asset_id,),
+        ).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return {"error": "asset_not_found"}
+
+    path = row[0] or ""
+    source, _relative = _split_root(path)
+    prefix = _root_prefixes().get(source)
+    if not prefix:
+        # Outside output / input / temp: the manager does not own that file.
+        return {"error": "outside_media_roots"}
+    if not os.path.isfile(path):
+        return {"error": "file_missing"}
+
+    destination_dir = os.path.join(prefix, *target_folder.split("/")) if target_folder else prefix
+    current_dir = os.path.dirname(os.path.abspath(path))
+    try:
+        os.makedirs(destination_dir, exist_ok=True)
+    except OSError as error:
+        return {"error": f"mkdir_failed: {error}"}
+    if os.path.abspath(destination_dir) == current_dir:
+        return {"ok": True, "path": path, "unchanged": True}
+
+    target = _unique_path(destination_dir, os.path.basename(path))
+    try:
+        shutil.move(path, target)
+    except OSError as error:
+        return {"error": f"move_failed: {error}"}
+
+    try:
+        from .organize import _reseed_output, _retarget_content
+    except ImportError:  # loaded as a top-level module by ComfyUI
+        from organize import _reseed_output, _retarget_content  # type: ignore[no-redef]
+
+    if not _retarget_content(path, target):
+        # The row still points at the old path; ask ComfyUI to walk output so
+        # the asset does not disappear from the list until the next restart.
+        _reseed_output()
+    _reset_dupe_cache()
+    return {"ok": True, "path": target, "from": path}
+
+
+def _zip_sync(ids: list[str]) -> dict[str, Any]:
+    """Pack the files behind ``ids`` into one zip in ComfyUI's temp directory.
+
+    Media is already compressed, so ``ZIP_STORED`` keeps this a pure copy — no
+    point burning CPU to save nothing. Missing files are skipped and reported
+    instead of aborting the archive.
+    """
+    wanted = [asset_id for asset_id in ids if asset_id]
+    if not wanted:
+        return {"error": "ids_required"}
+    db_path = _assets_db_path()
+    if not os.path.exists(db_path):
+        return {"error": "asset_not_found"}
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15)
+    try:
+        marks = ",".join("?" for _ in wanted)
+        rows = con.execute(
+            f"select a.id, a.name, ac.path from assets a "
+            f"join asset_contents ac on ac.id = a.content_id "
+            f"where a.id in ({marks})",
+            wanted,
+        ).fetchall()
+    finally:
+        con.close()
+    paths = [(row[0], row[1], row[2] or "") for row in rows]
+
+    try:
+        import folder_paths
+
+        temp_root = folder_paths.get_temp_directory()
+    except Exception:  # noqa: BLE001 - outside ComfyUI (tests)
+        temp_root = tempfile.gettempdir()
+    try:
+        os.makedirs(temp_root, exist_ok=True)
+    except OSError:
+        temp_root = tempfile.gettempdir()
+
+    purge_stale_archives(temp_root)
+    handle, archive = tempfile.mkstemp(prefix="waxa-", suffix=".zip", dir=temp_root)
+    os.close(handle)
+    added = 0
+    missing: list[str] = []
+    used: set[str] = set()
+    try:
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
+            for _asset_id, name, path in paths:
+                if not path or not os.path.isfile(path):
+                    missing.append(name or path or "?")
+                    continue
+                entry = os.path.basename(path)
+                if entry.lower() in used:
+                    stem, extension = os.path.splitext(entry)
+                    counter = 1
+                    while f"{stem}-{counter}{extension}".lower() in used:
+                        counter += 1
+                    entry = f"{stem}-{counter}{extension}"
+                used.add(entry.lower())
+                zf.write(path, arcname=entry)
+                added += 1
+    except Exception as error:  # noqa: BLE001 - report, never 500 the browser
+        try:
+            os.remove(archive)
+        except OSError:
+            pass
+        return {"error": f"zip_failed: {error}"}
+    if not added:
+        try:
+            os.remove(archive)
+        except OSError:
+            pass
+        return {"error": "nothing_to_pack"}
+    return {"path": archive, "count": added, "missing": missing}
+
+
+def purge_stale_archives(temp_root: str) -> None:
+    """Drop zips left behind by a browser that cancelled the download."""
+    cutoff = time.time() - 3600
+    try:
+        names = os.listdir(temp_root)
+    except OSError:
+        return
+    for name in names:
+        if not (name.startswith("waxa-") and name.endswith(".zip")):
+            continue
+        full = os.path.join(temp_root, name)
+        try:
+            if os.path.getmtime(full) < cutoff:
+                os.remove(full)
+        except OSError:
+            continue
 
 
 def _meta_sync(asset_id: str, light: bool = False) -> dict[str, Any] | None:
@@ -1393,6 +1896,84 @@ async def asset_delete(request: web.Request) -> web.Response:
     return web.json_response(result, headers={"Cache-Control": "no-store"})
 
 
+async def asset_move(request: web.Request) -> web.Response:
+    """Batch move: ``{ids: [...], folder: "relative/to/root"}``.
+
+    One failure must not stop the others, so a partial result is a success with
+    counts; the browser turns those into a toast.
+    """
+    try:
+        payload = await request.json()
+    except ValueError:
+        return web.json_response({"error": "invalid_json"}, status=400)
+    ids = payload.get("ids") if isinstance(payload, dict) else None
+    if not isinstance(ids, list) or not ids:
+        return web.json_response({"error": "ids_required"}, status=400)
+    folder = str(payload.get("folder") or "")
+    if _safe_folder(folder) is None:
+        return web.json_response({"error": "invalid_folder"}, status=400)
+
+    moved: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    for asset_id in ids[:500]:
+        result = await asyncio.to_thread(_move_sync, str(asset_id), folder)
+        if result.get("ok"):
+            moved.append(result)
+        else:
+            failed.append({"id": asset_id, **result})
+    return web.json_response(
+        {"moved": len(moved), "failed": len(failed), "items": moved, "errors": failed},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def asset_download(request: web.Request) -> web.Response:
+    """Pack the requested assets into one zip and hand it to the browser."""
+    raw = request.query.get("ids") or ""
+    ids = [part for part in raw.split(",") if part]
+    if not ids:
+        return web.json_response({"error": "ids_required"}, status=400)
+    result = await asyncio.to_thread(_zip_sync, ids[:500])
+    if result.get("error"):
+        status = 404 if result["error"] in {"nothing_to_pack", "asset_not_found"} else 500
+        return web.json_response(result, status=status)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    response = web.FileResponse(
+        result["path"],
+        headers={
+            "Content-Type": "application/zip",
+            "Content-Disposition": f'attachment; filename="waxa-{stamp}.zip"',
+            "Cache-Control": "no-store",
+        },
+    )
+    # The file has to outlive the response, not the request: drop it a few
+    # minutes later so a slow download is not truncated.
+    asyncio.get_running_loop().call_later(
+        300, lambda path=result["path"]: os.path.exists(path) and os.remove(path)
+    )
+    return response
+
+
+async def asset_duplicates(_request: web.Request) -> web.Response:
+    """How many records the merge would fold in; cheap enough to poll."""
+    try:
+        payload = await asyncio.to_thread(_duplicates_report)
+    except Exception as error:  # noqa: BLE001 - a count must not break the panel
+        return web.json_response({"groups": 0, "records": 0, "error": str(error)})
+    return web.json_response(payload, headers={"Cache-Control": "no-store"})
+
+
+async def asset_merge_duplicates(_request: web.Request) -> web.Response:
+    try:
+        result = await asyncio.to_thread(_merge_duplicate_records)
+    except Exception as error:  # noqa: BLE001 - report, never 500 the loop
+        return web.json_response({"error": str(error)}, status=500)
+    if result.get("error"):
+        status = 500 if result["error"] != "assets_unavailable" else 409
+        return web.json_response(result, status=status)
+    return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+
 async def asset_folders(request: web.Request) -> web.Response:
     payload = await asyncio.to_thread(
         _folders_sync,
@@ -1499,6 +2080,10 @@ def register_routes() -> None:
     routes.get("/waxa/assets/meta")(asset_meta)
     routes.get("/waxa/assets/tags")(asset_tags)
     routes.post("/waxa/assets/delete")(asset_delete)
+    routes.post("/waxa/assets/move")(asset_move)
+    routes.get("/waxa/assets/download")(asset_download)
+    routes.get("/waxa/assets/duplicates")(asset_duplicates)
+    routes.post("/waxa/assets/duplicates/merge")(asset_merge_duplicates)
     routes.get("/waxa/assets/folders")(asset_folders)
     _ROUTES_REGISTERED = True
     refresh_index_if_present()

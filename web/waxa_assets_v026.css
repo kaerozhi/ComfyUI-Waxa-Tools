@@ -540,7 +540,14 @@
     display: flex;
     gap: 8px;
     justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
     padding-top: 4px;
+}
+
+/* The duplicate report sits in the button row as text, not as a button. */
+.waxa-assets-settingsactions .waxa-assets-hint {
+    margin-right: auto;
 }
 
 .waxa-assets-disclosure {
@@ -1693,6 +1700,25 @@
     white-space: nowrap;
 }
 
+/* Phone-only: a video cannot use the tap-to-fold gesture that images use,
+   because a tap on it is play / pause. */
+.waxa-assets-detail-zoom {
+    display: none;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid rgb(255 255 255 / 0.2);
+    border-radius: 6px;
+    background: rgb(255 255 255 / 0.06);
+    color: rgb(255 255 255 / 0.86);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.waxa-assets-detail-zoom:hover {
+    background: rgb(255 255 255 / 0.14);
+}
+
 .waxa-assets-detail-link:hover {
     text-decoration: underline;
 }
@@ -1858,6 +1884,69 @@
     flex-wrap: wrap;
     gap: 5px;
     min-width: 0;
+}
+
+/* The path is the one field that is never short: monospace, wraps anywhere,
+   and keeps the copy button pinned to its right instead of pushed below. */
+.waxa-assets-info-path {
+    display: flex;
+    flex: 1;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+}
+
+.waxa-assets-path {
+    flex: 1;
+    min-width: 0;
+    color: var(--input-text, #dedede);
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.55;
+    word-break: break-all;
+    user-select: text;
+}
+
+.waxa-assets-path.is-empty {
+    color: var(--descrip-text, #7a7a7a);
+    font-style: italic;
+}
+
+/* ---------- batch move dialog ---------- */
+
+.waxa-assets-move-label {
+    margin: 0 0 6px;
+    color: var(--descrip-text, #9a9a9a);
+    font-size: 12px;
+}
+
+.waxa-assets-move-path {
+    margin-bottom: 8px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-color, #3c3c3c);
+    border-radius: 8px;
+    background: var(--comfy-input-bg, #222);
+    color: var(--input-text, #e8e8e8);
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.waxa-assets-move-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 34vh;
+    margin-bottom: 10px;
+    overflow-y: auto;
+}
+
+.waxa-assets-move-empty {
+    margin: 0;
+    color: var(--descrip-text, #8a8a8a);
+    font-size: 12px;
 }
 
 /* Editor dialog fields. */
@@ -2402,6 +2491,13 @@
     .waxa-assets-lightbox-body.is-zoomed .waxa-assets-detail-scroll,
     .waxa-assets-lightbox-body.is-zoomed .waxa-assets-detail-foot {
         display: none;
+    }
+
+    /* Video: the fold gesture belongs to the player, so the same state gets a
+       button in the star row instead. Hidden entirely on desktop. */
+    .waxa-assets-detail-zoom {
+        display: inline-flex;
+        align-items: center;
     }
 
     /* A 2.33:1 frame on a 390px screen is 162px tall however much room the panel

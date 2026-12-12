@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.7";
+const PLUGIN_VERSION = "0.6.8";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -94,6 +94,20 @@ const STRINGS = {
         hiddenSave: "保存隐藏列表",
         hiddenSaved: "隐藏列表已保存，列表已刷新",
         hiddenEmpty: "这个目录下没有子文件夹。",
+        dupTitle: "重复记录",
+        dupHint:
+            "同一个文件被写进库两次时，列表里已经自动隐藏多出来的那张。合并会把它的标签与评分并到保留的那条，再删掉多余记录；磁盘文件不受影响，ComfyUI 自带的资产面板也会跟着干净。",
+        dupChecking: "正在检查…",
+        dupNone: "没有重复记录。",
+        dupFound: "组重复，共",
+        dupRecords: "条多余记录",
+        dupGroups: "组重复",
+        dupMerge: "合并重复记录",
+        dupConfirm: "合并重复记录？只删库里多出来的行，磁盘上的文件不会动。",
+        dupMerging: "合并中…",
+        dupMerged: "已合并",
+        dupRetired: "条记录，回收",
+        dupContents: "条内容行",
         credsSaved: "已连接 · 修改凭据",
         credsMissing: "尚未连接 · 填写凭据",
         credsHint: "凭据保存后收在这一栏里，需要换 token 或地址时再展开。",
@@ -104,6 +118,8 @@ const STRINGS = {
         publishCivitaiOff: "在设置里开启并验证 Token",
         publishPiclistOff: "在设置里开启 PicList",
         publishNoImage: "选中的项目里没有可发布的图片",
+        publishVideoUnsupported:
+            "CivitAI 官方接口只收图片（PNG / JPEG / GIF / WebP / AVIF），视频请到 civitai.com 手动上传",
         publishOneAtATime: "Civitai 一次发一张，已为第一张打开窗口",
         settingsCivitai: "Civitai 发布",
         settingsCivitaiHint: "右键菜单的「发布 / 快速发布」与灯箱里的 P；需要先验证 Token",
@@ -268,6 +284,22 @@ const STRINGS = {
         batchTagsDone: "已给 {n} 个资产加上标签",
         batchRemove: "归档",
         batchDeleteFile: "删除（含文件）",
+        batchFiles: "文件…",
+        batchMove: "移动到文件夹…",
+        batchMoveTitle: "移动资产",
+        batchMoveSubtitle: "已选 {n} 项",
+        batchMoveFolder: "目标文件夹",
+        batchMovePlaceholder: "如 2026-12、人物/精选；留空表示根目录",
+        batchMoveHint:
+            "路径相对于文件所在的根目录（输出 / 输入 / 临时），不会跨根移动；重名文件自动加序号。",
+        batchMoveDone: "已移动 {n} 个资产",
+        batchMoveFailed: "{n} 个没移动",
+        moveHere: "移动到这里",
+        parentFolder: "上一级",
+        moveNoFolders: "这里没有子文件夹，可以直接移动到这里。",
+        batchDownload: "打包下载",
+        batchDownloadStarting: "正在打包 {n} 个文件…",
+        batchDownloadFailed: "打包失败",
         batchRemoveConfirm: "归档选中的 {n} 个资产？只移除资产记录，磁盘文件保留。",
         batchDeleteConfirm:
             "删除选中的 {n} 个资产及其磁盘文件？文件会被永久删除，无法撤销。",
@@ -352,14 +384,17 @@ const STRINGS = {
         fieldTitle: "标题",
         fieldDescription: "描述",
         fieldTags: "标签",
+        fieldPath: "文件路径",
         notSetValue: "未填写",
         edit: "编辑",
         editorTitle: "编辑资产",
         editorHint:
             "标题与描述存在资产的自定义元数据里，标签会同步到 ComfyUI 的标签系统；发布到 CivitAI 时会自动读这三项。",
-        lightboxKeys: "←→ / 滚轮 翻页 · 0-5 评分 · D 删除文件 · A 归档 · E 编辑",
+        lightboxKeys: "←→ / 滚轮 翻页 · 0-5 评分 · D 删除文件 · A 归档 · E 编辑 · M 移动",
         lbArchive: "归档",
         lbDelete: "删除",
+        zoomOn: "放大",
+        zoomOff: "还原",
         publishMissing: "发布入口没加载（Civitai 模块未就绪）",
         archived: "已归档",
     },
@@ -407,6 +442,20 @@ const STRINGS = {
         hiddenSave: "Save hidden list",
         hiddenSaved: "Hidden list saved, list refreshed",
         hiddenEmpty: "No subfolders here.",
+        dupTitle: "Duplicate records",
+        dupHint:
+            "When one file lands in the library twice, the list already hides the extra copy. Merging folds its tags and rating into the record kept, then deletes the extra rows; files on disk are untouched, and ComfyUI's own asset panel gets clean too.",
+        dupChecking: "Checking…",
+        dupNone: "No duplicate records.",
+        dupFound: "duplicate groups, ",
+        dupRecords: "extra records",
+        dupGroups: "duplicate groups",
+        dupMerge: "Merge duplicates",
+        dupConfirm: "Merge duplicate records? Only the extra rows go; files on disk stay.",
+        dupMerging: "Merging…",
+        dupMerged: "Merged",
+        dupRetired: "record(s), retired",
+        dupContents: "content row(s)",
         credsSaved: "Connected · edit",
         credsMissing: "Not connected · add credentials",
         credsHint: "Credentials fold away once saved; open this when you need a new token or URL.",
@@ -417,6 +466,8 @@ const STRINGS = {
         publishCivitaiOff: "Enable and verify a token in Settings",
         publishPiclistOff: "Enable PicList in Settings",
         publishNoImage: "Nothing publishable in this selection",
+        publishVideoUnsupported:
+            "CivitAI's official API only accepts still images (PNG / JPEG / GIF / WebP / AVIF); upload videos on civitai.com",
         publishOneAtATime: "Civitai takes one image at a time; opened the first",
         settingsCivitai: "Civitai publishing",
         settingsCivitaiHint: "The Publish / Quick publish menu items and P in the lightbox; the token must verify first",
@@ -582,6 +633,22 @@ const STRINGS = {
         batchTagsDone: "Tagged {n} assets",
         batchRemove: "Archive",
         batchDeleteFile: "Delete with files",
+        batchFiles: "File…",
+        batchMove: "Move to folder…",
+        batchMoveTitle: "Move assets",
+        batchMoveSubtitle: "{n} selected",
+        batchMoveFolder: "Target folder",
+        batchMovePlaceholder: "e.g. 2026-12, portraits/picks; empty means the root",
+        batchMoveHint:
+            "Relative to each file's own root (output / input / temp); nothing crosses roots, and name clashes get a number.",
+        batchMoveDone: "Moved {n} assets",
+        batchMoveFailed: "{n} not moved",
+        moveHere: "Move here",
+        parentFolder: "Up",
+        moveNoFolders: "No subfolders here — moving here is fine.",
+        batchDownload: "Download as zip",
+        batchDownloadStarting: "Packing {n} files…",
+        batchDownloadFailed: "Packing failed",
         batchRemoveConfirm: "Archive {n} selected assets? Only the records go; files stay on disk.",
         batchDeleteConfirm:
             "Delete {n} assets and their files? The files are gone for good.",
@@ -665,14 +732,17 @@ const STRINGS = {
         fieldTitle: "Title",
         fieldDescription: "Description",
         fieldTags: "Tags",
+        fieldPath: "File path",
         notSetValue: "Not set",
         edit: "Edit",
         editorTitle: "Edit asset",
         editorHint:
             "Title and description live in the asset's user metadata, tags sync to ComfyUI's tag system, and publishing to CivitAI reads all three back.",
-        lightboxKeys: "←→ / wheel page · 0-5 rate · D delete file · A archive · E edit",
+        lightboxKeys: "←→ / wheel page · 0-5 rate · D delete file · A archive · E edit · M move",
         lbArchive: "Archive",
         lbDelete: "Delete",
+        zoomOn: "Enlarge",
+        zoomOff: "Fit",
         publishMissing: "Publishing is not loaded (the Civitai module is missing)",
         archived: "Archived",
     },
@@ -698,6 +768,7 @@ const state = {
     ratingBusy: new Set(),
     results: null,
     tagDialog: null,
+    moveDialog: null,
     organizeDialog: null,
     organizeTimer: null,
     lastSeed: 0,
@@ -1614,6 +1685,73 @@ async function openSettingsDialog() {
     );
     void browseFolder(browsePath);
 
+    // ------------------------------------------------------------- maintenance
+    // Hiding duplicates is automatic; folding them into one row is a decision,
+    // so it sits here as an explicit action with the count in front of it.
+    const dupStatus = element("span", "waxa-assets-hint", T.dupChecking);
+    const dupButton = element("button", "waxa-assets-button", T.dupMerge);
+    dupButton.type = "button";
+    dupButton.disabled = true;
+
+    const renderDup = (report) => {
+        const groups = Number(report?.groups) || 0;
+        const records = Number(report?.records) || 0;
+        if (!groups || !records) {
+            dupStatus.textContent = T.dupNone;
+            dupButton.disabled = true;
+            return;
+        }
+        dupStatus.textContent = `${groups} ${T.dupGroups} · ${records} ${T.dupRecords}`;
+        dupButton.disabled = false;
+    };
+
+    const loadDup = async () => {
+        try {
+            renderDup(await apiJson("/waxa/assets/duplicates"));
+        } catch (error) {
+            dupStatus.textContent = error.message || String(error);
+            dupButton.disabled = true;
+        }
+    };
+
+    dupButton.addEventListener("click", async () => {
+        if (!window.confirm(T.dupConfirm)) return;
+        dupButton.disabled = true;
+        dupButton.textContent = T.dupMerging;
+        try {
+            const result = await apiJson("/waxa/assets/duplicates/merge", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({}),
+            });
+            say(
+                "success",
+                `${T.dupMerged} ${result?.removed ?? 0} ${T.dupRetired} ${
+                    result?.contents_retired ?? 0
+                } ${T.dupContents}`,
+            );
+            await loadDup();
+            if (state.results?.reload) await state.results.reload(false);
+        } catch (error) {
+            say("error", error.message || String(error));
+            await loadDup();
+        } finally {
+            dupButton.textContent = T.dupMerge;
+        }
+    });
+
+    const dupBox = element("div", "waxa-assets-settingsgroup");
+    dupBox.append(
+        element("p", "waxa-assets-hint", T.dupHint),
+        actionsRow(dupStatus, dupButton),
+    );
+
+    generalPanel.append(
+        element("h3", "waxa-assets-sectionhead", T.dupTitle),
+        dupBox,
+    );
+    void loadDup();
+
     // ------------------------------------------------------------- publish tab
     const publishPanel = element("div", "waxa-assets-settingspanel");
     publishPanel.hidden = true;
@@ -2268,7 +2406,14 @@ async function publishSelectionToCivitai(current) {
             ["output", "input", "temp"].includes(asset.source),
     );
     if (!picked.length) {
-        toast("warning", T.publishCivitai, T.publishNoImage);
+        const hasVideo = selectedAssets(current).some(
+            (asset) => asset.kind === "video",
+        );
+        toast(
+            "warning",
+            T.publishCivitai,
+            hasVideo ? T.publishVideoUnsupported : T.publishNoImage,
+        );
         return;
     }
     civitai.open(publishDescriptor(picked[0]));
@@ -2430,8 +2575,207 @@ async function batchDelete(current, deleteFile) {
     await current.fetchPage(current.page || 1);
 }
 
-/** Repaint every tile's checkbox plus the batch bar. */
-function paintSelection(current) {
+async function batchArchive(current) {
+    await batchDelete(current, false);
+}
+
+async function batchWipe(current) {
+    await batchDelete(current, true);
+}
+
+/**
+ * Batch move. The target is a folder path *under each file's own root*: output
+ * stays in output, temp stays in temp, so a mixed selection never drags a file
+ * across roots where ComfyUI would lose track of it.
+ */
+async function batchMove(current, folder, ids = null) {
+    const targets = ids ? [...ids] : [...current.selected];
+    if (!targets.length) return 0;
+    current.status.dataset.kind = "info";
+    current.status.textContent = T.batchWorking
+        .replace("{done}", "0")
+        .replace("{total}", String(targets.length));
+    const result = await apiJson("/waxa/assets/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: targets, folder }),
+    });
+    // Only the batch bar's own selection is ours to clear.
+    if (!ids) current.selected.clear();
+    const moved = Number(result.moved) || 0;
+    const failed = Number(result.failed) || 0;
+    toast(
+        failed ? "warning" : "success",
+        T.batchMoveDone.replace("{n}", String(moved)),
+        failed ? T.batchMoveFailed.replace("{n}", String(failed)) : "",
+    );
+    // A detail-view move must not cost the user the boxes ticked in the grid:
+    // fetchPage drops every selection, so remember and put them back.
+    const keep = ids ? new Set(current.selected) : null;
+    if (keep) for (const id of targets) keep.delete(id);
+    await current.fetchPage(current.page || 1);
+    if (keep && keep.size) {
+        current.selected = keep;
+        paintSelection(current);
+    }
+    return moved;
+}
+
+/** Download the selection as one zip; the browser owns the transfer. */
+function batchDownload(current) {
+    const ids = [...current.selected];
+    if (!ids.length) return;
+    current.status.dataset.kind = "info";
+    current.status.textContent = T.batchDownloadStarting.replace(
+        "{n}",
+        String(ids.length),
+    );
+    const link = document.createElement("a");
+    link.href = `/waxa/assets/download?ids=${ids.map(encodeURIComponent).join(",")}`;
+    link.rel = "noopener";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    toast("success", T.batchDownload, "");
+}
+
+/**
+ * Folder picker for the batch move. Deliberately a plain drill-down over the
+ * existing folder tree rather than a free-text path: a typo there would scatter
+ * files, and a thumb on a phone cannot type a path anyway.
+ */
+/**
+ * Folder picker for a move. `ids` overrides the batch selection so the detail
+ * view can move the one asset on screen without touching what is ticked in the
+ * grid; `after` runs on success (the detail view closes itself with it).
+ */
+async function openMoveDialog(current, ids = null, after = null) {
+    const moving = ids ? [...ids] : [...current.selected];
+    if (!moving.length) return;
+    closeMoveDialog();
+
+    const backdrop = element("div", "waxa-assets-backdrop waxa-assets-elevated");
+    const modal = element("div", "waxa-assets-modal waxa-assets-small");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+
+    const header = element("header", "waxa-assets-header");
+    const heading = element("div", "waxa-assets-heading");
+    heading.append(
+        element("span", "waxa-assets-kicker", `Waxa · v${PLUGIN_VERSION}`),
+        element("h2", "", T.batchMoveTitle),
+        element(
+            "p",
+            "waxa-assets-subtitle",
+            T.batchMoveSubtitle.replace("{n}", String(moving.length)),
+        ),
+    );
+    const closeButton = element("button", "waxa-assets-close", "×");
+    closeButton.type = "button";
+    closeButton.setAttribute("aria-label", T.close);
+    closeButton.addEventListener("click", closeMoveDialog);
+    header.append(heading, closeButton);
+
+    const body = element("div", "waxa-assets-body");
+    const crumbs = element("div", "waxa-assets-move-path", "");
+    const list = element("div", "waxa-assets-move-list");
+    const status = element("div", "waxa-assets-status");
+    status.hidden = true;
+    body.append(
+        element("p", "waxa-assets-move-label", T.batchMoveFolder),
+        crumbs,
+        list,
+        element("p", "waxa-assets-hint", T.batchMoveHint),
+        status,
+    );
+
+    const footer = element("footer", "waxa-assets-footer");
+    const cancel = element("button", "waxa-assets-button", T.cancel);
+    cancel.type = "button";
+    cancel.addEventListener("click", closeMoveDialog);
+    const confirm = element("button", "waxa-assets-button primary", T.batchMove);
+    confirm.type = "button";
+    confirm.textContent = T.moveHere || T.batchMove;
+    footer.append(cancel, confirm);
+
+    modal.append(header, body, footer);
+    backdrop.append(modal);
+    document.body.append(backdrop);
+    state.moveDialog = { backdrop, modal };
+
+    let rel = "";
+    const render = async () => {
+        crumbs.textContent = "/" + (rel || "");
+        crumbs.title = rel;
+        confirm.disabled = false;
+        let data = { folders: [] };
+        try {
+            data = await apiJson(
+                `/waxa/assets/folders?root=output&path=${encodeURIComponent(rel)}`,
+            );
+        } catch {
+            data = { folders: [] };
+        }
+        list.replaceChildren();
+        if (rel) {
+            const up = element("button", "waxa-assets-chip", "‹ " + T.parentFolder);
+            up.type = "button";
+            up.addEventListener("click", () => {
+                rel = rel.rpartition("/")[0];
+                void render();
+            });
+            list.append(up);
+        }
+        const folders = Array.isArray(data.folders) ? data.folders : [];
+        for (const folder of folders) {
+            const chip = element("button", "waxa-assets-chip", folder.name);
+            chip.type = "button";
+            chip.title = folder.path || folder.name;
+            chip.addEventListener("click", () => {
+                rel = folder.path || folder.name;
+                void render();
+            });
+            list.append(chip);
+        }
+        if (!folders.length) {
+            list.append(element("p", "waxa-assets-move-empty", T.moveNoFolders));
+        }
+    };
+
+    confirm.addEventListener("click", async () => {
+        if (confirm.disabled) return;
+        confirm.disabled = true;
+        status.hidden = true;
+        try {
+            await batchMove(current, rel, moving);
+            closeMoveDialog();
+            if (after) after();
+        } catch (error) {
+            status.hidden = false;
+            status.dataset.kind = "error";
+            status.textContent = error.message || String(error);
+            confirm.disabled = false;
+        }
+    });
+    modal.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            event.stopPropagation();
+            closeMoveDialog();
+        }
+    });
+    backdrop.addEventListener("click", (event) => {
+        if (event.target === backdrop) closeMoveDialog();
+    });
+    await render();
+}
+
+function closeMoveDialog() {
+    if (!state.moveDialog) return;
+    state.moveDialog.backdrop.remove();
+    state.moveDialog = null;
+}
+
+/** Repaint every tile's checkbox plus the batch bar. */function paintSelection(current) {
     if (!current?.grid) return;
     for (const tile of current.grid.children) {
         const on = current.selected.has(tile.dataset.assetId);
@@ -2626,6 +2970,40 @@ function assetInfoBlock(asset, onEdit) {
     }
     tagRow.append(tagWrap);
     section.append(tagRow);
+
+    /*
+     * The absolute path, so "where is this file" never needs a detour through
+     * the OS. It is long by nature: the row wraps instead of truncating, and a
+     * copy button makes it useful rather than just readable.
+     */
+    const fullPath =
+        asset.path ||
+        [asset.source, asset.subfolder, asset.filename].filter(Boolean).join("/");
+    const pathRow = element("div", "waxa-assets-info-row");
+    pathRow.append(element("span", "waxa-assets-info-label", T.fieldPath));
+    const pathCell = element("div", "waxa-assets-info-path");
+    const pathText = element(
+        "span",
+        fullPath ? "waxa-assets-path" : "waxa-assets-path is-empty",
+        fullPath || T.notSetValue,
+    );
+    pathText.title = fullPath || "";
+    pathCell.append(pathText);
+    if (fullPath) {
+        const copyPath = element("button", "waxa-assets-gen-copy", T.copyShort);
+        copyPath.type = "button";
+        copyPath.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(fullPath);
+                toast("success", T.genCopied, "");
+            } catch {
+                window.prompt(T.fieldPath, fullPath);
+            }
+        });
+        pathCell.append(copyPath);
+    }
+    pathRow.append(pathCell);
+    section.append(pathRow);
     return section;
 }
 
@@ -2857,6 +3235,20 @@ function openLightbox(current, index) {
     original.rel = "noopener";
     actionRow.append(original);
 
+    /*
+     * A picture can be enlarged by tapping it, but a video has to keep its own
+     * taps (play / pause), so the same state gets an explicit button on phones.
+     * Hidden on desktop, where the two-column layout already gives it room.
+     */
+    const zoomToggle = element("button", "waxa-assets-detail-zoom");
+    zoomToggle.type = "button";
+    zoomToggle.textContent = T.zoomOn;
+    zoomToggle.addEventListener("click", () => {
+        const zoomed = body.classList.toggle("is-zoomed");
+        zoomToggle.textContent = zoomed ? T.zoomOff : T.zoomOn;
+    });
+    actionRow.append(zoomToggle);
+
     const keys = [T.lightboxKeys];
     if (civitaiEnabled()) keys.push("P " + T.menuPublish);
     if (piclistEnabled()) keys.push("U " + T.upload);
@@ -2939,9 +3331,24 @@ function openLightbox(current, index) {
                 !asset ||
                 asset.kind !== "image" ||
                 !["output", "input", "temp"].includes(asset.source);
+            // Say why instead of leaving a dead button: CivitAI's upload path
+            // only accepts still formats, so video is not a switch we forgot.
+            publish.title =
+                asset?.kind === "video"
+                    ? T.publishVideoUnsupported
+                    : T.quickPublishHint;
         }
         archive.disabled = !asset;
         wipe.disabled = !asset;
+        // Images fold on a tap; a video needs the button, audio needs neither.
+        zoomToggle.hidden = !asset || asset.kind !== "video";
+        zoomToggle.textContent = body.classList.contains("is-zoomed")
+            ? T.zoomOff
+            : T.zoomOn;
+        // A zoom carried over from the previous asset would squeeze a player.
+        if (body.classList.contains("is-zoomed") && asset && asset.kind === "audio") {
+            body.classList.remove("is-zoomed");
+        }
     };
 
     /*
@@ -3031,6 +3438,7 @@ function openLightbox(current, index) {
     // drags are left alone so the info panel can still be scrolled with a thumb.
     let touchStart = null;
     let touchScroll = 0;
+    let touchOnStage = false;
     let lastSwipeAt = 0;
     overlay.addEventListener(
         "touchstart",
@@ -3038,6 +3446,9 @@ function openLightbox(current, index) {
             const touch = event.changedTouches[0];
             touchStart = { x: touch.clientX, y: touch.clientY };
             touchScroll = stage.scrollLeft;
+            // Only a drag that started on the picture can have panned it. A
+            // thumb on the collapsed info bar is paging, always.
+            touchOnStage = stage.contains(event.target);
         },
         { passive: true },
     );
@@ -3059,7 +3470,7 @@ function openLightbox(current, index) {
              * That keeps detail readable without a second mode to explain.
              */
             const wide = stage.scrollWidth > stage.clientWidth + 4;
-            if (wide) {
+            if (wide && touchOnStage) {
                 const panned = Math.abs(stage.scrollLeft - touchScroll) > 2;
                 const atStart = stage.scrollLeft <= 2;
                 const atEnd =
@@ -3083,12 +3494,17 @@ function openLightbox(current, index) {
      */
     const stacked = window.matchMedia("(max-width: 900px)");
     const canZoom = (target) => target === stage || target?.tagName === "IMG";
+    // Audio has nothing to enlarge, and its player should keep every tap.
+    const zoomable = () => {
+        const kind = current.items[position]?.kind;
+        return kind === "image" || kind === "video";
+    };
     overlay.addEventListener("click", (event) => {
         if (event.target === overlay) {
             closeLightbox();
             return;
         }
-        if (!stacked.matches) return;
+        if (!stacked.matches || !zoomable()) return;
         // A finger that swiped is not a finger that tapped.
         if (Date.now() - lastSwipeAt < 350) return;
         const target = event.target;
@@ -3108,13 +3524,18 @@ function openLightbox(current, index) {
         if (event.key === "Escape") {
             event.preventDefault();
             event.stopImmediatePropagation();
-            // The editor holds its own Escape handling.
+            // Whichever layer is on top takes the Escape: folder picker, then
+            // the editor, then the detail view itself.
+            if (state.moveDialog) {
+                closeMoveDialog();
+                return;
+            }
             if (!state.tagDialog) closeLightbox();
             return;
         }
         // Never steal keys from the editor dialog or from anything typed into.
         const node = event.target;
-        if (state.tagDialog) return;
+        if (state.tagDialog || state.moveDialog) return;
         if (
             node &&
             (node.tagName === "INPUT" ||
@@ -3171,6 +3592,14 @@ function openLightbox(current, index) {
             event.preventDefault();
             event.stopImmediatePropagation();
             void openTagEditor(active.id);
+            return;
+        }
+        if (key === "m") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            // Moving rewrites the path, so the picture on screen is stale after
+            // it: step out and let the grid repaint from the new location.
+            void openMoveDialog(current, [active.id], closeLightbox);
             return;
         }
         if (key === "p") {
@@ -4143,18 +4572,31 @@ async function openResults(options = {}) {
             if (!dropdown.wrap.contains(event.target)) dropdown.close();
         }
     });
-    const batchRemove = element("button", "waxa-assets-chip", T.batchRemove);
-    batchRemove.type = "button";
-    batchRemove.addEventListener("click", () => void batchDelete(current, false));
-    const batchDeleteButton = element(
-        "button",
-        "waxa-assets-chip danger",
-        T.batchDeleteFile,
+    /*
+     * The file menu. Archive and delete used to be two permanent chips on the
+     * bar, which made the destructive pair the most prominent thing there;
+     * they belong one level down, next to the other file-level operations.
+     */
+    const files = makeDropdown(T.batchFiles);
+    files.menu.append(
+        menuItem(T.batchMove, () => {
+            files.close();
+            void openMoveDialog(current);
+        }),
+        menuItem(T.batchDownload, () => {
+            files.close();
+            batchDownload(current);
+        }),
+        menuItem(T.batchRemove, () => {
+            files.close();
+            void batchDelete(current, false);
+        }),
+        menuItem(T.batchDeleteFile, () => {
+            files.close();
+            void batchDelete(current, true);
+        }),
     );
-    batchDeleteButton.type = "button";
-    batchDeleteButton.addEventListener("click", () =>
-        void batchDelete(current, true),
-    );
+
     const batchClear = element("button", "waxa-assets-chip", T.batchClear);
     batchClear.type = "button";
     batchClear.addEventListener("click", () => {
@@ -4183,8 +4625,7 @@ async function openResults(options = {}) {
         batchTagGroup,
         quick.wrap,
         publish.wrap,
-        batchRemove,
-        batchDeleteButton,
+        files.wrap,
     );
 
     modal.append(header, toolbar, batchBar, status, browse, footer);
