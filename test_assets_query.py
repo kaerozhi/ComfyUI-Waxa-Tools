@@ -579,5 +579,127 @@ class VersionSetTests(unittest.TestCase):
         self.assertIn("is null", sql)
 
 
+class BatchGroupTests(unittest.TestCase):
+    """One Run, several images: same job id, same prefix, so one set."""
+
+    def setUp(self):
+        import sqlite3
+
+        self.temp = tempfile.TemporaryDirectory()
+        self.db = Path(self.temp.name, "assets.db")
+        con = sqlite3.connect(self.db)
+        con.executescript(
+            """
+            create table asset_contents (
+                id text primary key, path text, is_missing integer default 0,
+                size_bytes integer, mtime_ns integer
+            );
+            create table assets (
+                id text primary key, content_id text, name text, mime_type text,
+                created_at text, user_metadata text, job_id text
+            );
+            """
+        )
+        con.commit()
+        con.close()
+        self._old_db = assets_query._assets_db_path
+        assets_query._assets_db_path = lambda: str(self.db)
+
+    def tearDown(self):
+        assets_query._assets_db_path = self._old_db
+        self.temp.cleanup()
+
+    def seed(self, rows):
+        """rows: (asset_id, name, created_at, job_id, metadata)"""
+        import json
+        import sqlite3
+
+        con = sqlite3.connect(self.db)
+        for asset_id, name, created, job, meta in rows:
+            con.execute(
+                "insert into asset_contents (id, path, size_bytes, mtime_ns) values (?, ?, 10, 1)",
+                (f"c-{asset_id}", rf"D:\AI\Output\{name}"),
+            )
+            con.execute(
+                "insert into assets values (?, ?, ?, 'image/png', ?, ?, ?)",
+                (
+                    asset_id,
+                    f"c-{asset_id}",
+                    name,
+                    created,
+                    json.dumps(meta) if meta is not None else None,
+                    job,
+                ),
+            )
+        con.commit()
+        con.close()
+
+    def test_prefix_drops_the_counter(self):
+        # Asset names are basenames, so the folder is not part of the prefix.
+        self.assertEqual(assets_query._batch_prefix("video/ComfyUI_00012_.mp4"), "ComfyUI")
+        self.assertEqual(assets_query._batch_prefix("shot_00012_.png"), "shot")
+        self.assertEqual(assets_query._batch_prefix("no-counter.png"), "no-counter.png")
+
+    def test_set_id_is_stable_for_the_same_job_and_prefix(self):
+        first = assets_query._batch_key("job-1", "shot_00001_.png")
+        second = assets_query._batch_key("job-1", "shot_00009_.png")
+        other = assets_query._batch_key("job-2", "shot_00001_.png")
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, other)
+        self.assertTrue(first.startswith("vs-b"))
+
+    def test_a_batch_is_one_group_in_creation_order(self):
+        self.seed(
+            [
+                ("a2", "shot_00002_.png", "2026-12-12 02:00:01", "job-1", None),
+                ("a1", "shot_00001_.png", "2026-12-12 02:00:00", "job-1", None),
+                ("a9", "shot_00009_.png", "2026-12-12 02:10:00", "job-2", None),
+            ]
+        )
+        report = assets_query._batches_sync(min_size=2)
+        self.assertEqual(report["groups_count"], 1)
+        group = report["groups"][0]
+        self.assertEqual([item["id"] for item in group["items"]], ["a1", "a2"])
+        self.assertTrue(group["open"])
+        self.assertEqual(group["kind"], "image")
+
+    def test_two_save_nodes_of_one_job_stay_apart(self):
+        self.seed(
+            [
+                ("a1", "preview_00001_.png", "2026-12-12 02:00:00", "job-1", None),
+                ("a2", "preview_00002_.png", "2026-12-12 02:00:01", "job-1", None),
+                ("b1", "full_00003_.png", "2026-12-12 02:00:02", "job-1", None),
+                ("b2", "full_00004_.png", "2026-12-12 02:00:03", "job-1", None),
+            ]
+        )
+        report = assets_query._batches_sync(min_size=2)
+        self.assertEqual(report["groups_count"], 2)
+        self.assertEqual(
+            sorted(group["prefix"] for group in report["groups"]), ["full", "preview"]
+        )
+
+    def test_a_group_someone_labelled_is_not_open(self):
+        meta = {"waxa_version": {"set": "s1", "index": 1, "main": True}}
+        self.seed(
+            [
+                ("a1", "shot_00001_.png", "2026-12-12 02:00:00", "job-1", meta),
+                ("a2", "shot_00002_.png", "2026-12-12 02:00:01", "job-1", None),
+            ]
+        )
+        report = assets_query._batches_sync(min_size=2)
+        self.assertEqual(report["groups_count"], 1)
+        self.assertFalse(report["groups"][0]["open"])
+        self.assertEqual(report["open_groups"], 0)
+
+    def test_assets_without_a_job_are_ignored(self):
+        self.seed(
+            [
+                ("a1", "shot_00001_.png", "2026-12-12 02:00:00", None, None),
+                ("a2", "shot_00002_.png", "2026-12-12 02:00:01", None, None),
+            ]
+        )
+        self.assertEqual(assets_query._batches_sync(min_size=2)["groups_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

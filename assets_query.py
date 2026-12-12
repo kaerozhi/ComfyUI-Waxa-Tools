@@ -17,6 +17,7 @@ thread, so a slow scan of ~100k rows never blocks the aiohttp loop.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -491,6 +492,134 @@ def _duplicates_report() -> dict[str, Any]:
         "groups": len(groups),
         "records": sum(len(group["losers"]) for group in groups),
     }
+
+
+# ------------------------------------------------------------------- batch runs
+#
+# ComfyUI stamps every asset with the id of the job that produced it, and one
+# execution — one click of Run — is one job no matter how many images came out of
+# it. That is exactly the question "which of these are takes of the same idea",
+# and it costs one column instead of guessing from timestamps or filenames.
+#
+# The number in the filename is a node-wide counter, not a batch position, so the
+# prefix beside it is what separates two SaveImage nodes of the same job: a
+# workflow that writes a preview and a full-size render should not end up as
+# versions of each other.
+
+BATCH_SUFFIX_RE = re.compile(r"^(?P<prefix>.*?)_\d+_(?P<ext>\.[A-Za-z0-9]+)$")
+
+
+def _batch_prefix(name: str) -> str:
+    base = os.path.basename(str(name or ""))
+    match = BATCH_SUFFIX_RE.match(base)
+    return match.group("prefix") if match else base
+
+
+def _batch_key(job_id: str, name: str) -> str:
+    """Stable id for the set a job/prefix pair should become.
+
+    Deterministic on purpose: running the sweep twice must not invent a second
+    set for the same run, and a re-run that is grouped late lands on the same
+    label as one grouped immediately.
+    """
+    digest = hashlib.sha1(f"{job_id}|{_batch_prefix(name)}".encode("utf-8")).hexdigest()
+    return f"vs-b{digest[:8]}"
+
+
+def _group_batches(rows, min_size: int = 2) -> list[dict[str, Any]]:
+    """Group asset rows by (job, filename prefix), newest job first.
+
+    Rows are anything ``row["column"]`` works on, which keeps this testable
+    without a database.
+    """
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        mime = str(row["mime_type"] or "")
+        kind = mime.split("/", 1)[0] if "/" in mime else ""
+        if kind not in {"image", "video", "audio"}:
+            continue
+        try:
+            metadata = json.loads(row["user_metadata"] or "{}") or {}
+        except (TypeError, ValueError):
+            metadata = {}
+        key = (str(row["job_id"]), _batch_prefix(row["name"]))
+        grouped.setdefault(key, []).append(
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "created_at": row["created_at"],
+                "kind": kind,
+                "size": row["size_bytes"],
+                "version": _version_info(metadata),
+            }
+        )
+
+    groups = []
+    for (job_id, prefix), items in grouped.items():
+        if len(items) < max(2, min_size):
+            continue
+        items.sort(key=lambda item: str(item["created_at"] or ""))
+        groups.append(
+            {
+                "job": job_id,
+                "prefix": prefix,
+                "kind": items[0]["kind"],
+                "suggest": _batch_key(job_id, items[0]["name"]),
+                "items": items,
+                # Only a group nobody has labelled yet is safe to label: mixing
+                # into an existing set is the user's decision, not a sweep's.
+                "open": all(item["version"] is None for item in items),
+            }
+        )
+    groups.sort(key=lambda group: str(group["items"][0]["created_at"] or ""), reverse=True)
+    return groups
+
+
+def _batches_sync(min_size: int = 2, since: str | None = None, limit: int = 4000) -> dict[str, Any]:
+    """Assets that came out of the same job, grouped, newest job first."""
+    min_size = max(2, min(50, int(min_size or 2)))
+    limit = max(50, min(20000, int(limit or 4000)))
+    db_path = _assets_db_path()
+    clauses = ["a.job_id is not null", "ac.is_missing = 0"]
+    params: list[Any] = []
+    if since:
+        clauses.append("a.created_at >= ?")
+        params.append(since)
+    sql = (
+        "select a.id, a.name, a.created_at, a.job_id, a.mime_type, a.user_metadata, "
+        "ac.size_bytes, ac.path "
+        "from assets a join asset_contents ac on ac.id = a.content_id "
+        f"where {' and '.join(clauses)} "
+        "order by a.created_at desc limit ?"
+    )
+    params.append(limit)
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = con.execute(sql, params).fetchall()
+    finally:
+        con.close()
+
+    groups = _group_batches(rows, min_size)
+    return {
+        "groups": groups,
+        "groups_count": len(groups),
+        "assets": sum(len(group["items"]) for group in groups),
+        "open_groups": sum(1 for group in groups if group["open"]),
+    }
+
+
+async def asset_batches(request: web.Request) -> web.Response:
+    query = request.query
+    try:
+        report = _batches_sync(
+            min_size=query.get("min") or 2,
+            since=query.get("since") or None,
+            limit=query.get("limit") or 4000,
+        )
+    except sqlite3.Error as error:
+        return web.json_response({"error": str(error)}, status=500)
+    return web.json_response(report, headers={"Cache-Control": "no-store"})
 
 
 
@@ -2195,6 +2324,7 @@ def register_routes() -> None:
     routes.post("/waxa/assets/move")(asset_move)
     routes.get("/waxa/assets/download")(asset_download)
     routes.get("/waxa/assets/versions")(asset_versions)
+    routes.get("/waxa/assets/batches")(asset_batches)
     routes.get("/waxa/assets/duplicates")(asset_duplicates)
     routes.post("/waxa/assets/duplicates/merge")(asset_merge_duplicates)
     routes.get("/waxa/assets/folders")(asset_folders)

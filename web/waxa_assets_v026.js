@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.12";
+const PLUGIN_VERSION = "0.6.13";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -124,6 +124,19 @@ const STRINGS = {
         versionMakeMain: "设为主版本",
         versionIsMain: "主版本",
         versionSetNow: "已设为主版本",
+        batchTitle: "同批归组",
+        batchHint:
+            "一次生成出来的多张图，本来就是同一件事的几个 take。ComfyUI 会给同一次执行的所有产出盖同一个 job 号，这里就按它归组：质量、构图各挑一版，列表里只出一张。已经手动分过组的不动。",
+        batchAuto: "生成后自动归组",
+        batchChecking: "正在检查…",
+        batchNone: "没有待归组的批次",
+        batchFound: "{g} 组 · {n} 张待归组",
+        batchAction: "立即归组",
+        batchConfirm: "把这 {g} 组共 {n} 张按批次归成版本集？每一组里最新的一张会成为主版本。",
+        batchBusy: "归组中…",
+        batchDone: "已归组 {g} 组 · {n} 张",
+        batchAutoOn: "新生成的同批产出会自动归组",
+        batchAutoOff: "已关闭自动归组，可以随时手动归组",
         credsSaved: "已连接 · 修改凭据",
         credsMissing: "尚未连接 · 填写凭据",
         credsHint: "凭据保存后收在这一栏里，需要换 token 或地址时再展开。",
@@ -487,6 +500,21 @@ const STRINGS = {
         versionStrip: "Versions",
         versionMakeMain: "Make main",
         versionIsMain: "Main",
+        versionSetNow: "Main take set",
+        batchTitle: "Group by run",
+        batchHint:
+            "The images from one Run are takes of the same idea. ComfyUI stamps everything one execution produced with the same job id, so that is what this groups by: pick a main among the takes, and the grid shows one tile instead of four. Groups you labelled by hand are left alone.",
+        batchAuto: "Group new runs automatically",
+        batchChecking: "Checking…",
+        batchNone: "Nothing to group",
+        batchFound: "{g} group(s) · {n} asset(s)",
+        batchAction: "Group now",
+        batchConfirm:
+            "Group these {g} group(s), {n} asset(s), by run? The newest take in each becomes the main one.",
+        batchBusy: "Grouping…",
+        batchDone: "Grouped {g} group(s) · {n} asset(s)",
+        batchAutoOn: "New runs are grouped as they finish",
+        batchAutoOff: "Automatic grouping is off; you can group any time",
         credsSaved: "Connected · edit",
         credsMissing: "Not connected · add credentials",
         credsHint: "Credentials fold away once saved; open this when you need a new token or URL.",
@@ -1582,6 +1610,134 @@ async function refreshAfterVersionChange(current) {
     }
 }
 
+// --------------------------------------------------------------- batch grouping
+//
+// One Run is one job, and ComfyUI stamps every asset it produced with that job's
+// id. Four images out of one batch are four takes of one idea, so they become a
+// version set without anyone clicking through them: the sweep asks which jobs
+// produced more than one asset and labels those groups.
+//
+// Only groups nobody has labelled are touched. Folding a batch into a set that
+// already exists is a decision about which take wins, and that is not something
+// a background sweep should make on its own.
+
+const AUTO_BATCH_KEY = "waxa.autoBatch";
+const BATCH_AUTO_WINDOW_MS = 15 * 60 * 1000;
+
+/** Timestamps in the asset DB are UTC, without a zone marker. */
+function utcStamp(offsetMs = 0) {
+    return new Date(Date.now() + offsetMs).toISOString().slice(0, 19).replace("T", " ");
+}
+
+function autoBatchEnabled() {
+    try {
+        return window.localStorage.getItem(AUTO_BATCH_KEY) !== "0";
+    } catch {
+        return true;
+    }
+}
+
+async function groupBatches({ since = null } = {}) {
+    const params = new URLSearchParams();
+    params.set("min", "2");
+    if (since) params.set("since", since);
+    const report = await apiJson(`/waxa/assets/batches?${params.toString()}`);
+    const groups = (report?.groups || []).filter(
+        (group) => group.open && (group.items || []).length >= 2,
+    );
+    let sets = 0;
+    let written = 0;
+    for (const group of groups) {
+        const items = group.items;
+        let touched = 0;
+        for (const [index, item] of items.entries()) {
+            const asset = await loadAsset(item.id, true);
+            if (!asset || versionOf(asset)) continue;
+            const metadata = { ...(asset.user_metadata || {}) };
+            metadata[VERSION_META] = {
+                set: group.suggest,
+                index: index + 1,
+                main: index === items.length - 1,
+            };
+            try {
+                await putAssetMetadata(item.id, metadata);
+                touched += 1;
+            } catch (error) {
+                console.warn("[waxa-assets] batch grouping failed:", error.message);
+                break;
+            }
+        }
+        if (touched) {
+            sets += 1;
+            written += touched;
+        }
+    }
+    return { groups: sets, written, candidates: groups.length };
+}
+
+let batchSweepTimer = 0;
+
+/** After a run finishes, give the asset index a moment, then group what landed. */
+function scheduleAutoGroup() {
+    if (!autoBatchEnabled()) return;
+    window.clearTimeout(batchSweepTimer);
+    batchSweepTimer = window.setTimeout(async () => {
+        try {
+            const result = await groupBatches({ since: utcStamp(-BATCH_AUTO_WINDOW_MS) });
+            if (result.written && state.results?.reload) await state.results.reload(false);
+        } catch (error) {
+            console.warn("[waxa-assets] batch grouping skipped:", error.message);
+        }
+    }, 2500);
+}
+
+function installAutoBatch() {
+    // Opening the library is itself a signal: whatever finished recently and is
+    // still unlabelled gets swept without the user asking for it.
+    scheduleAutoGroup();
+    if (comfyApi?.addEventListener) {
+        comfyApi.addEventListener("execution_success", () => scheduleAutoGroup());
+        return;
+    }
+    // The dedicated page has no ComfyUI shell. Note that execution_success is
+    // unicast to the tab that queued the prompt, so we watch the broadcast queue
+    // status instead: busy -> idle means a run just finished.
+    const connect = () => {
+        let socket = null;
+        try {
+            const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+            const clientId = `waxa-${Math.random().toString(16).slice(2)}`;
+            socket = new WebSocket(`${scheme}://${window.location.host}/ws?clientId=${clientId}`);
+        } catch {
+            return;
+        }
+        let busy = false;
+        socket.addEventListener("message", (event) => {
+            if (typeof event.data !== "string") return; // preview frames are binary
+            let payload = null;
+            try {
+                payload = JSON.parse(event.data);
+            } catch {
+                return;
+            }
+            if (payload?.type !== "status") return;
+            const remaining = Number(payload?.data?.status?.exec_info?.queue_remaining || 0);
+            if (remaining > 0) {
+                busy = true;
+            } else if (busy) {
+                busy = false;
+                scheduleAutoGroup();
+            }
+        });
+        socket.addEventListener("close", () => {
+            window.setTimeout(() => {
+                if (!document.hidden) connect();
+            }, 4000);
+        });
+    };
+    connect();
+}
+
 async function changeRating(assetId, nextRating) {
     if (!assetId || state.ratingBusy.has(assetId)) return;
     state.ratingBusy.add(assetId);
@@ -2061,6 +2217,96 @@ async function openSettingsDialog() {
         dupBox,
     );
     void loadDup();
+
+    // ----------------------------------------------------------- batch grouping
+    const batchStatus = element("span", "waxa-assets-hint", T.batchChecking);
+    const batchButton = element("button", "waxa-assets-button", T.batchAction);
+    batchButton.type = "button";
+    batchButton.disabled = true;
+
+    const autoRow = element("label", "waxa-assets-checkrow");
+    const autoCheck = element("input");
+    autoCheck.type = "checkbox";
+    autoCheck.checked = autoBatchEnabled();
+    autoRow.append(autoCheck, element("span", null, T.batchAuto));
+    autoCheck.addEventListener("change", () => {
+        try {
+            window.localStorage.setItem(AUTO_BATCH_KEY, autoCheck.checked ? "1" : "0");
+        } catch {
+            // Storage disabled: the setting holds until reload.
+        }
+        say("info", autoCheck.checked ? T.batchAutoOn : T.batchAutoOff);
+    });
+
+    let batchReport = null;
+    const renderBatch = (report) => {
+        batchReport = report;
+        const open = Number(report?.open_groups) || 0;
+        const assets = (report?.groups || [])
+            .filter((group) => group.open)
+            .reduce((total, group) => total + (group.items || []).length, 0);
+        if (!open) {
+            batchStatus.textContent = T.batchNone;
+            batchButton.disabled = true;
+            return;
+        }
+        batchStatus.textContent = `${open} · ${assets}`;
+        batchButton.disabled = false;
+    };
+    const loadBatches = async () => {
+        try {
+            renderBatch(await apiJson("/waxa/assets/batches?min=2"));
+        } catch (error) {
+            batchStatus.textContent = error.message || String(error);
+            batchButton.disabled = true;
+        }
+    };
+
+    batchButton.addEventListener("click", async () => {
+        const open = Number(batchReport?.open_groups) || 0;
+        const assets = (batchReport?.groups || [])
+            .filter((group) => group.open)
+            .reduce((total, group) => total + (group.items || []).length, 0);
+        if (!open) return;
+        if (
+            !window.confirm(
+                T.batchConfirm.replace("{g}", String(open)).replace("{n}", String(assets)),
+            )
+        ) {
+            return;
+        }
+        batchButton.disabled = true;
+        batchButton.textContent = T.batchBusy;
+        try {
+            const result = await groupBatches({});
+            say(
+                "success",
+                T.batchDone
+                    .replace("{g}", String(result.groups))
+                    .replace("{n}", String(result.written)),
+            );
+            await loadBatches();
+            if (state.results?.reload) await state.results.reload(false);
+        } catch (error) {
+            say("error", error.message || String(error));
+            await loadBatches();
+        } finally {
+            batchButton.textContent = T.batchAction;
+        }
+    });
+
+    const batchBox = element("div", "waxa-assets-settingsgroup");
+    batchBox.append(
+        element("p", "waxa-assets-hint", T.batchHint),
+        actionsRow(batchStatus, batchButton),
+        autoRow,
+    );
+
+    generalPanel.append(
+        element("h3", "waxa-assets-sectionhead", T.batchTitle),
+        batchBox,
+    );
+    void loadBatches();
 
     // ------------------------------------------------------------- publish tab
     const publishPanel = element("div", "waxa-assets-settingspanel");
@@ -7643,6 +7889,9 @@ export async function bootStandalone() {
         showAssetsUnavailable();
         return;
     }
+    // Generation happens in another tab; this page learns about it over the
+    // websocket so a batch turns into a set without a reload here.
+    installAutoBatch();
     void openResults({ standalone: true });
 }
 
@@ -7663,6 +7912,7 @@ if (app) {
             stylesheet.href = new URL(`./waxa_assets_v026.css?v=${PLUGIN_VERSION}`, import.meta.url).href;
             document.head.append(stylesheet);
             installHooks();
+            installAutoBatch();
             // Lets the manager page hand a workflow to this tab instead of
             // opening yet another one.
             listenForWorkflowRequests();
