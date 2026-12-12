@@ -1,0 +1,454 @@
+/* The project workspace. Same dark, flat shell as the asset manager: one accent
+   colour, one border weight, no shadows. */
+
+:root {
+    color-scheme: dark;
+    --waxa-prj-bg: #1b1b1b;
+    --waxa-prj-panel: #212121;
+    --waxa-prj-panel-2: #262626;
+    --waxa-prj-line: #333;
+    --waxa-prj-text: #e8e8e8;
+    --waxa-prj-dim: #9a9a9a;
+    --waxa-prj-accent: #008e59;
+    --waxa-prj-accent-dim: #00c07a;
+    --waxa-prj-bad: #d9534f;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+    height: 100%;
+    margin: 0;
+    background: var(--waxa-prj-bg);
+    color: var(--waxa-prj-text);
+    font: 13px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+.waxa-prj-app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+}
+
+/* ------------------------------------------------------------------------ top */
+
+.waxa-prj-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--waxa-prj-line);
+    background: var(--waxa-prj-panel);
+    flex: none;
+}
+
+.waxa-prj-brand-link {
+    color: var(--waxa-prj-text);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-decoration: none;
+}
+
+.waxa-prj-brand-link:hover { color: var(--waxa-prj-accent-dim); }
+
+.waxa-prj-primary,
+.waxa-prj-add,
+.waxa-prj-danger,
+.waxa-prj-link {
+    font: inherit;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.waxa-prj-primary {
+    padding: 6px 14px;
+    border: 1px solid var(--waxa-prj-accent);
+    background: var(--waxa-prj-accent);
+    color: #fff;
+}
+
+.waxa-prj-primary:hover { background: var(--waxa-prj-accent-dim); }
+
+/* ----------------------------------------------------------------------- body */
+
+.waxa-prj-body {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+}
+
+.waxa-prj-list {
+    width: 240px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--waxa-prj-line);
+    background: var(--waxa-prj-panel);
+}
+
+.waxa-prj-listhead {
+    margin: 0;
+    padding: 12px 14px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--waxa-prj-dim);
+}
+
+.waxa-prj-list-body {
+    padding: 0 8px 12px;
+    overflow-y: auto;
+    flex: 1;
+}
+
+.waxa-prj-card {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 8px 10px;
+    margin-bottom: 4px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.waxa-prj-card:hover { background: var(--waxa-prj-panel-2); }
+
+.waxa-prj-card.is-open {
+    background: var(--waxa-prj-panel-2);
+    border-color: var(--waxa-prj-accent);
+}
+
+.waxa-prj-card-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.waxa-prj-card-meta {
+    font-size: 11px;
+    color: var(--waxa-prj-dim);
+}
+
+.waxa-prj-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.waxa-prj-empty {
+    margin: auto;
+    max-width: 420px;
+    padding: 24px;
+    text-align: center;
+    color: var(--waxa-prj-dim);
+}
+
+.waxa-prj-empty h2 {
+    margin: 0 0 8px;
+    font-size: 16px;
+    color: var(--waxa-prj-text);
+}
+
+/* ----------------------------------------------------------------------- head */
+
+.waxa-prj-head {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--waxa-prj-line);
+    flex: none;
+}
+
+.waxa-prj-fields {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.waxa-prj-name,
+.waxa-prj-desc,
+.waxa-prj-tags,
+.waxa-prj-input {
+    width: 100%;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--waxa-prj-text);
+    font: inherit;
+    padding: 4px 6px;
+    resize: none;
+}
+
+.waxa-prj-name {
+    font-size: 16px;
+    font-weight: 600;
+    padding-left: 0;
+}
+
+.waxa-prj-name:hover,
+.waxa-prj-desc:hover,
+.waxa-prj-tags:hover,
+.waxa-prj-input:hover {
+    border-color: var(--waxa-prj-line);
+}
+
+.waxa-prj-name:focus,
+.waxa-prj-desc:focus,
+.waxa-prj-tags:focus,
+.waxa-prj-input:focus {
+    outline: none;
+    border-color: var(--waxa-prj-accent);
+}
+
+.waxa-prj-desc,
+.waxa-prj-tags {
+    font-size: 12px;
+    color: var(--waxa-prj-dim);
+}
+
+.waxa-prj-head-side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    flex: none;
+}
+
+.waxa-prj-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 18px;
+    font-size: 11px;
+    color: var(--waxa-prj-dim);
+}
+
+.waxa-prj-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--waxa-prj-dim);
+}
+
+.waxa-prj-dot.is-ok { background: var(--waxa-prj-accent-dim); }
+.waxa-prj-dot.is-busy { background: #d8a13a; }
+.waxa-prj-dot.is-bad { background: var(--waxa-prj-bad); }
+
+.waxa-prj-danger {
+    padding: 4px 10px;
+    border: 1px solid var(--waxa-prj-line);
+    background: transparent;
+    color: var(--waxa-prj-dim);
+}
+
+.waxa-prj-danger:hover {
+    border-color: var(--waxa-prj-bad);
+    color: var(--waxa-prj-bad);
+}
+
+.waxa-prj-link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--waxa-prj-accent-dim);
+    text-decoration: underline;
+}
+
+/* ------------------------------------------------------------------- columns */
+
+.waxa-prj-cols {
+    display: grid;
+    grid-template-columns: minmax(200px, 1fr) minmax(240px, 1.4fr) minmax(150px, 0.7fr);
+    gap: 0;
+    min-height: 0;
+    flex: 1;
+}
+
+.waxa-prj-col {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--waxa-prj-line);
+    padding: 10px 12px;
+}
+
+.waxa-prj-col:last-child { border-right: none; }
+
+.waxa-prj-colhead {
+    margin: 0 0 8px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--waxa-prj-dim);
+}
+
+.waxa-prj-colbody {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.waxa-prj-hint {
+    margin: 4px 0;
+    font-size: 12px;
+    color: var(--waxa-prj-dim);
+}
+
+.waxa-prj-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 4px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    cursor: pointer;
+}
+
+.waxa-prj-row:hover { background: var(--waxa-prj-panel-2); }
+
+.waxa-prj-row.is-on {
+    background: var(--waxa-prj-panel-2);
+    border-color: var(--waxa-prj-accent);
+}
+
+.waxa-prj-row.is-act { cursor: default; padding-top: 6px; }
+.waxa-prj-row.is-scene { cursor: default; margin-left: 10px; }
+
+.waxa-prj-kind {
+    flex: none;
+    width: 62px;
+    padding: 2px 4px;
+    border: 1px solid var(--waxa-prj-line);
+    border-radius: 4px;
+    background: var(--waxa-prj-panel);
+    color: var(--waxa-prj-text);
+    font: inherit;
+    font-size: 11px;
+}
+
+.waxa-prj-input { padding: 2px 6px; }
+
+.waxa-prj-icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--waxa-prj-dim);
+    font: inherit;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.waxa-prj-icon:hover {
+    background: rgba(217, 83, 79, 0.18);
+    color: var(--waxa-prj-bad);
+}
+
+.waxa-prj-tag {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(0, 142, 89, 0.18);
+    color: var(--waxa-prj-accent-dim);
+    font-size: 11px;
+}
+
+.waxa-prj-tag.is-soft {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--waxa-prj-dim);
+}
+
+.waxa-prj-count {
+    flex: none;
+    font-size: 11px;
+    color: var(--waxa-prj-dim);
+}
+
+.waxa-prj-act { margin-bottom: 10px; }
+
+.waxa-prj-scenes {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.waxa-prj-add {
+    margin-top: 8px;
+    width: 100%;
+    padding: 6px;
+    border: 1px dashed var(--waxa-prj-line);
+    background: transparent;
+    color: var(--waxa-prj-dim);
+    font: inherit;
+}
+
+.waxa-prj-add:hover {
+    border-color: var(--waxa-prj-accent);
+    color: var(--waxa-prj-accent-dim);
+}
+
+.waxa-prj-add.is-soft {
+    margin: 4px 0 0 10px;
+    width: calc(100% - 10px);
+    padding: 3px;
+    font-size: 11px;
+}
+
+.waxa-prj-res {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 2px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    color: var(--waxa-prj-dim);
+}
+
+.waxa-prj-res b { color: var(--waxa-prj-text); font-weight: 600; }
+
+/* --------------------------------------------------------------------- phone */
+
+@media (max-width: 760px) {
+    .waxa-prj-body { flex-direction: column; }
+
+    .waxa-prj-list {
+        width: 100%;
+        max-height: 128px;
+        border-right: none;
+        border-bottom: 1px solid var(--waxa-prj-line);
+    }
+
+    .waxa-prj-list-body { display: flex; gap: 6px; overflow-x: auto; }
+
+    .waxa-prj-card { width: auto; min-width: 150px; margin-bottom: 0; }
+
+    .waxa-prj-cols {
+        grid-template-columns: 1fr;
+        overflow-y: auto;
+    }
+
+    .waxa-prj-col {
+        border-right: none;
+        border-bottom: 1px solid var(--waxa-prj-line);
+    }
+
+    .waxa-prj-colbody { overflow: visible; }
+}
