@@ -1344,26 +1344,48 @@ function versionOf(asset) {
     };
 }
 
+/**
+ * Speak through the view that owns the grid.
+ *
+ * Each dialog builds its own `say()` bound to its own status row, but the
+ * version code lives out here and only has the view object. Without this, a
+ * join wrote the metadata and then threw on the undefined `say`: no message,
+ * no refetch, and the grid looked untouched until a manual reload.
+ */
+function viewSay(current, kind, text) {
+    const view = current || state.results;
+    if (view && typeof view.say === "function") {
+        view.say(kind, text);
+        return;
+    }
+    if (view && view.status) {
+        view.status.dataset.kind = kind;
+        view.status.textContent = text;
+        return;
+    }
+    if (kind === "error") console.warn("[waxa-assets]", text);
+}
+
 /** Group the selection into one set: oldest take first, newest becomes main. */
 async function joinVersionSet(current) {
     const ids = [...current.selected];
     if (ids.length < 2) {
-        say("error", T.versionNeedTwo);
+        viewSay(current, "error", T.versionNeedTwo);
         return;
     }
     let assets = [];
     try {
         assets = (await Promise.all(ids.map((id) => loadAsset(id, true)))).filter(Boolean);
     } catch (error) {
-        say("error", error.message || String(error));
+        viewSay(current, "error", error.message || String(error));
         return;
     }
     if (assets.length < 2) {
-        say("error", T.failed);
+        viewSay(current, "error", T.failed);
         return;
     }
     if (new Set(assets.map(assetKindOf)).size > 1) {
-        say("error", T.versionMixed);
+        viewSay(current, "error", T.versionMixed);
         return;
     }
 
@@ -1386,11 +1408,11 @@ async function joinVersionSet(current) {
             await putAssetMetadata(asset.id, metadata);
             written += 1;
         } catch (error) {
-            say("error", error.message || String(error));
+            viewSay(current, "error", error.message || String(error));
             break;
         }
     }
-    if (written) say("success", T.versionJoined.replace("{n}", String(written)));
+    if (written) viewSay(current, "success", T.versionJoined.replace("{n}", String(written)));
     await refreshAfterVersionChange(current);
 }
 
@@ -1412,11 +1434,11 @@ async function leaveVersionSet(current) {
             await putAssetMetadata(id, metadata);
             cleared += 1;
         } catch (error) {
-            say("error", error.message || String(error));
+            viewSay(current, "error", error.message || String(error));
             break;
         }
     }
-    if (cleared) say("success", T.versionLeft.replace("{n}", String(cleared)));
+    if (cleared) viewSay(current, "success", T.versionLeft.replace("{n}", String(cleared)));
     await refreshAfterVersionChange(current);
 }
 
@@ -1438,7 +1460,7 @@ async function removeFromVersionSet(assetId) {
     if (!asset || !info) {
         // The grid said "versioned" but the record disagrees: say so instead of
         // doing nothing, because a silent × reads as a broken button.
-        say("error", T.versionLeaveMissing);
+        viewSay(state.results, "error", T.versionLeaveMissing);
         return;
     }
 
@@ -1457,7 +1479,7 @@ async function removeFromVersionSet(assetId) {
     try {
         await putAssetMetadata(assetId, metadata);
     } catch (error) {
-        say("error", error.message || String(error));
+        viewSay(state.results, "error", error.message || String(error));
         return;
     }
 
@@ -1472,12 +1494,12 @@ async function removeFromVersionSet(assetId) {
                 nextMeta[VERSION_META] = { ...versionOf(next), main: true };
                 await putAssetMetadata(heir.id, nextMeta);
             } catch (error) {
-                say("error", error.message || String(error));
+                viewSay(state.results, "error", error.message || String(error));
             }
         }
     }
 
-    say("success", T.versionLeft.replace("{n}", "1"));
+    viewSay(state.results, "success", T.versionLeft.replace("{n}", "1"));
     const active = state.results;
     if (active?.fetchPage) await active.fetchPage(active.page);
 }
@@ -1488,7 +1510,7 @@ async function refreshAfterVersionChange(current) {
     try {
         await current.fetchPage(current.page);
     } catch (error) {
-        say("error", error.message || String(error));
+        viewSay(current, "error", error.message || String(error));
     }
 }
 
@@ -3585,11 +3607,11 @@ function openLightbox(current, index) {
             try {
                 await putAssetMetadata(row.id, metadata);
             } catch (error) {
-                say("error", error.message || String(error));
+                viewSay(current, "error", error.message || String(error));
                 return;
             }
         }
-        say("success", T.versionSetNow);
+        viewSay(current, "success", T.versionSetNow);
         paint(0);
     };
     const paintVersions = async (asset) => {
