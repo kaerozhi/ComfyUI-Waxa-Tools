@@ -30,7 +30,7 @@ const api = {
 };
 
 const EXTENSION_NAME = "Waxa.Assets";
-const PLUGIN_VERSION = "0.6.10";
+const PLUGIN_VERSION = "0.6.11";
 const TOPBAR_ID = "waxa-assets-launch";
 const RATING_PREFIX = "waxa:rating:";
 const RATING_META = "waxa_rating";
@@ -1443,13 +1443,13 @@ async function leaveVersionSet(current) {
 }
 
 /**
- * Take one asset out of its set, from the corner of its tile.
+ * Take one asset out of its set. Returns the id that inherited "main", if any.
  *
  * The set must not be left without a main member: merged view hides everything
  * but the main one, so removing the main take would make the whole set vanish
  * from the grid. The newest remaining take takes over.
  */
-async function removeFromVersionSet(assetId) {
+async function detachVersion(assetId, view) {
     let asset = null;
     try {
         asset = await loadAsset(assetId, true);
@@ -1458,10 +1458,10 @@ async function removeFromVersionSet(assetId) {
     }
     const info = versionOf(asset);
     if (!asset || !info) {
-        // The grid said "versioned" but the record disagrees: say so instead of
+        // The strip said "versioned" but the record disagrees: say so instead of
         // doing nothing, because a silent × reads as a broken button.
-        viewSay(state.results, "error", T.versionLeaveMissing);
-        return;
+        viewSay(view, "error", T.versionLeaveMissing);
+        return { ok: false, heirId: null };
     }
 
     let rows = [];
@@ -1479,29 +1479,28 @@ async function removeFromVersionSet(assetId) {
     try {
         await putAssetMetadata(assetId, metadata);
     } catch (error) {
-        viewSay(state.results, "error", error.message || String(error));
-        return;
+        viewSay(view, "error", error.message || String(error));
+        return { ok: false, heirId: null };
     }
 
+    let heirId = null;
     if (info.main) {
         const heir = rows
             .filter((row) => row.id !== assetId && row.kind && row.version)
             .sort((a, b) => b.version.index - a.version.index)[0];
         if (heir) {
+            heirId = heir.id;
             try {
                 const next = await loadAsset(heir.id, true);
                 const nextMeta = { ...(next?.user_metadata || {}) };
                 nextMeta[VERSION_META] = { ...versionOf(next), main: true };
                 await putAssetMetadata(heir.id, nextMeta);
             } catch (error) {
-                viewSay(state.results, "error", error.message || String(error));
+                viewSay(view, "error", error.message || String(error));
             }
         }
     }
-
-    viewSay(state.results, "success", T.versionLeft.replace("{n}", "1"));
-    const active = state.results;
-    if (active?.fetchPage) await active.fetchPage(active.page);
+    return { ok: true, heirId };
 }
 
 async function refreshAfterVersionChange(current) {
@@ -3614,6 +3613,38 @@ function openLightbox(current, index) {
         viewSay(current, "success", T.versionSetNow);
         paint(0);
     };
+    /*
+     * Removing a take from the strip. The strip is the only place a single take
+     * of a set is reachable at all — the grid shows one tile per set — so this is
+     * where the way out belongs.
+     */
+    const dropTake = async (assetId) => {
+        const wasOnScreen = current.items[position]?.id === assetId;
+        const result = await detachVersion(assetId, current);
+        if (!result.ok) return;
+        viewSay(current, "success", T.versionLeft.replace("{n}", "1"));
+        if (wasOnScreen) {
+            // What you were looking at just left the set; the take that inherited
+            // "main" is what the grid will show, so show the same thing here.
+            let next = null;
+            if (result.heirId) {
+                try {
+                    next = await loadAsset(result.heirId, true);
+                } catch {
+                    next = null;
+                }
+            }
+            if (next) {
+                current.items[position] = { ...next, rating: 0, tags: [] };
+                paint(0);
+            } else {
+                await paintVersions(current.items[position]);
+            }
+        } else {
+            await paintVersions(current.items[position]);
+        }
+        if (current.fetchPage) await current.fetchPage(current.page);
+    };
     const paintVersions = async (asset) => {
         versionToken += 1;
         const mine = versionToken;
@@ -3635,6 +3666,7 @@ function openLightbox(current, index) {
         versionBar.hidden = false;
         const here = current.items[position]?.id;
         const chips = rows.map((row) => {
+            const holder = element("div", "waxa-assets-versionchip-holder");
             const chip = element("button", "waxa-assets-versionchip");
             chip.type = "button";
             const label = T.versionBadge.replace("{n}", String(row.version.index));
@@ -3654,7 +3686,18 @@ function openLightbox(current, index) {
             }
             chip.append(element("span", "waxa-assets-versionchip-index", String(row.version.index)));
             chip.addEventListener("click", () => showVersion(row));
-            return chip;
+            // Out of the set, right where the take is named: the grid shows one
+            // tile per set, so this is the only place a single take is visible.
+            const quit = element("button", "waxa-assets-versionchip-x", "×");
+            quit.type = "button";
+            quit.title = T.versionLeave;
+            quit.setAttribute("aria-label", `${T.versionLeave}: ${row.name || row.id}`);
+            quit.addEventListener("click", (event) => {
+                event.stopPropagation();
+                void dropTake(row.id);
+            });
+            holder.append(chip, quit);
+            return holder;
         });
         const children = [element("span", "waxa-assets-versionbar-label", T.versionStrip), ...chips];
         const mineRow = rows.find((row) => row.id === here);
@@ -4343,21 +4386,6 @@ function buildTile(asset, index, current) {
         toggleSelection(current, index, event);
     });
     media.append(check);
-    // A versioned tile carries its own way out of the set: one tap in the far
-    // corner, no menu, no selection first.
-    if (asset.version) {
-        const unversion = element("button", "waxa-assets-unversion", "×");
-        unversion.type = "button";
-        unversion.title = T.versionLeave;
-        unversion.setAttribute("aria-label", T.versionLeave);
-        unversion.draggable = false;
-        unversion.addEventListener("pointerdown", stop);
-        unversion.addEventListener("click", (event) => {
-            stop(event);
-            void removeFromVersionSet(asset.id);
-        });
-        media.append(unversion);
-    }
     tile.addEventListener("contextmenu", (event) => {
         stop(event);
         openCardMenu(event, current, index, tile);
